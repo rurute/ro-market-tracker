@@ -1,2 +1,2 @@
-# Windows PowerShell 5.1 needs these as written (UTF-8 BOM, CRLF): never convert line endings.
+# Never convert line endings in PowerShell scripts: build-windows.ps1 must stay UTF-8 BOM + CRLF for Windows PowerShell 5.1.
 *.ps1 -text

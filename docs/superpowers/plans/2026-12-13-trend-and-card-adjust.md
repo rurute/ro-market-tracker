@@ -185,7 +185,7 @@ README.md        # 変更（Task 6）
   - `topCombos(trades, limit = 8) -> [{refine, enchant, grade, count, median}]`: 線に使える取引だけを (refine, enchant, grade) でまとめ、件数の降順（同数なら精錬値の昇順、次にエンチャント、超越段階の昇順）
   - `summarize(trades, generatedIso) -> {latest, line7, line28, short, band}`:
     - `latest`: 線に使える取引のうち最新の `{log_date, price, adjusted: bool}`。無ければ `null`
-    - `line7` / `line28`: `{value, before, change}`。`value` は基準日（`generatedIso` の日付）の N 日移動中央値、`before` は基準日の 7 日前の値、`change` は `trendChange`
+    - `line7` / `line28`: `{value, before, change, missing, historyDays}`。`value` は基準日（`generatedIso` の日付）の N 日移動中央値、`before` は基準日の 7 日前の値、`change` は `trendChange`。`missing` は `value` が無い理由で、`"history"`（最初の取引から N 日たっていない）、`"empty"`（窓に線に使える取引が無い）、値があれば `null`。`historyDays` は、線に使える最初の取引の日から基準日までの日数（両端を含む。取引が無ければ 0）
     - `short`: 基準日の 3 日線と 7 日線の差 `{pct}`。どちらかが無ければ `null`
     - `band`: 基準日から直近 7 日の線に使える取引の `{q1, median, q3, position}`。取引が無ければ `null`
 
@@ -199,7 +199,9 @@ README.md        # 変更（Task 6）
   - `topCombos`: (+7, なし, 0) が 3 件、(+0, なし, 0) が 2 件、カードありで `pending` の (+9, なし, 0) が 5 件 → 先頭は +7（`pending` は数えない）、2 行
   - `summarize`（基準日 `2026-12-20T12:00:00`）
     - 12/01〜12/20 に 1 日 1 件。12/13 以前は 100、12/14 以降は 110 → `line7 = {value: 110, before: 100, change: {pct: 10, arrow: "↑"}}`、`short = {pct: 0}`、`band = {q1: 110, median: 110, q3: 110, position: "upper"}`、`latest.price == 110`、`line28.value == null`（最初の取引から 28 日たっていない）
-    - 11/01〜11/30 に 1 日 1 件で価格 100、12 月は取引なし → `band == null`、`line7.value == null`、`line28.value == 100`（12/20 の 28 日窓 11/23〜12/20 に 11/23〜11/30 の 8 件）、`latest.price == 100`。例外を出さない
+    - 11/01〜11/30 に 1 日 1 件で価格 100、12 月は取引なし → `band == null`、`line7.value == null`・`line7.missing == "empty"`、`line28.value == 100`（12/20 の 28 日窓 11/23〜12/20 に 11/23〜11/30 の 8 件）、`latest.price == 100`。例外を出さない
+    - 上と同じ取引で基準日を `2026-12-29T12:00:00` にする → `line28.value == null`・`line28.missing == "empty"`（59 日たっているが窓 12/02〜12/29 に取引なし）
+    - 1 つ目のケース（12/01〜12/20）では `line28.missing == "history"`・`line28.historyDays == 20`
 - [ ] **Step 2: 実行して失敗を確かめる** `node --test tests/js/aggregate.test.mjs` → FAIL
 - [ ] **Step 3: 実装する**
 - [ ] **Step 4: 実行して通ることを確かめる** 同じコマンド → 全件 OK
@@ -219,14 +221,15 @@ README.md        # 変更（Task 6）
   - 先頭の状態表示（生成時刻・更新が止まっている警告・最終成功・直近 7 日の問題）は今のまま
   - 期間のボタンを「短期」「中長期」に置き換える（既定は短期）
   - アイテムごとに、絞り込み（精錬値・カード・エンチャント・超越段階。値が 1 種類なら出さない）、組み合わせの表（最大 8 行。行を押すと、その精錬値・エンチャント・超越段階に絞り込み、カードの絞り込みは解除する）、要約、グラフ
-  - 要約は `summarize` の結果を、spec §5 の文言で出す。28 日線が無いときは「28 日線: データ X 日分（28 日分たまると表示）」。帯の位置は「下」「帯の中の下半分」「帯の中の上半分」「上」
+  - 要約は `summarize` の結果を、spec §5 の文言で出す。線の値が無いときは `missing` で出し分ける: `"history"` なら「28 日線: データ X 日分（28 日分たまると表示）」（X は `historyDays`。7 日線も同じ形）、`"empty"` なら「データなし」（spec §5）。帯の位置は「下」「帯の中の下半分」「帯の中の上半分」「上」
   - グラフ: 2 本の移動中央値の線（`faint` の点は薄く）、日ごとの 7 日窓の 25〜75% の帯、点（カードなし・カード除外価格・除外価格なしのカード付きの 3 色）、縦軸は `axisRange`、範囲外の点は端に別の形で描き、ツールチップで本当の価格を出す。下段は日別の取引件数
   - 開いたときの絞り込みは `topCombos` の先頭
 
 - [ ] **Step 1: 実装する**
 - [ ] **Step 2: テストを実行する** `python3 -m unittest discover -s tests -v` と `node --test tests/js/aggregate.test.mjs` → 全件 OK
 - [ ] **Step 3: ブラウザで確かめる。** 2 つの fixture に、`トリスカード` の行を `ok`（相場は適当な値）にした DB で `out/report.html` を作り、ローカルの HTTP サーバー経由で playwright-cli で開く（`file://` は使えない）。スクリーンショットを撮り、次を確かめる
-  - 時間の宝石の要約に、7 日線の変化と ↑/→/↓、帯の位置が出ている。28 日線は「データ X 日分」と出ている
+  - 時間の宝石の要約に、7 日線の変化と ↑/→/↓、帯の位置が出ている。28 日線は「データ X 日分」と出ている（`missing == "history"` の表示）
+  - 生成時刻を 12/29 にした同じ DB のレポートで、7 日線と 28 日線が「データなし」と出る（`missing == "empty"` の表示）
   - グリーブは最初から +7 に絞り込まれ、縦軸が数億の範囲になって線が読める
   - 「中長期」に切り替えると線と期間が変わる
   - 組み合わせの表の行を押すと絞り込みが変わる

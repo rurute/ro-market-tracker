@@ -142,7 +142,7 @@ class ReportTest(unittest.TestCase):
 
     def test_cli_report_and_fetch_writes_report(self):
         from rotracker.cli import main
-        from tests.test_fetch import FixtureGet
+        from tests.helpers import FixtureGet
 
         cfg = self.tmp / "config.yaml"
         cfg.write_text("items:\n  - id: 25865\n", encoding="utf-8")

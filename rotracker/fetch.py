@@ -25,36 +25,37 @@ def now_jst() -> str:
     return datetime.now(ZoneInfo("Asia/Tokyo")).strftime("%Y-%m-%dT%H:%M:%S")
 
 
-def fetch_item(
-    conn: sqlite3.Connection, item: ItemConfig, run_started_at: str, get: Getter, sleep: Sleeper
+def fetch_and_store(
+    conn: sqlite3.Connection, item_id: int, run_started_at: str, source: str,
+    get: Getter, sleep: Sleeper,
 ) -> RunRecord:
     try:
-        raw = fetch_trades(item.id, get=get, sleep=sleep)
+        raw = fetch_trades(item_id, get=get, sleep=sleep)
     except FetchError as e:
-        run = RunRecord(run_started_at, item.id, "error", 0, 0, 0, GAP_NONE, str(e))
+        run = RunRecord(run_started_at, item_id, "error", 0, 0, 0, GAP_NONE, str(e), source)
         record_run(conn, run)
-        log.error("item=%d fetch failed: %s", item.id, e)
+        log.error("item=%d fetch failed: %s", item_id, e)
         return run
 
     trades = []
     skipped = 0
     for i, row in enumerate(raw):
         try:
-            trades.append(normalize_trade(row, item.id))
+            trades.append(normalize_trade(row, item_id))
         except BadTradeRow as e:
             skipped += 1
-            log.warning("item=%d skipped row %d: %s", item.id, i, e)
+            log.warning("item=%d skipped row %d: %s", item_id, i, e)
 
     # The boundary comes from every row's timestamp, including rows that failed to normalize.
     dates = [d for d in (parse_log_date(r.get("log_date")) if isinstance(r, dict) else None for r in raw) if d]
     oldest = min(dates) if dates else None
-    gap = check_gap(len(raw), oldest, latest_log_date(conn, item.id))
+    gap = check_gap(len(raw), oldest, latest_log_date(conn, item_id))
 
     inserted = insert_trades(conn, assign_trade_keys(trades), run_started_at)
-    run = RunRecord(run_started_at, item.id, "ok", len(raw), inserted, skipped, gap, None)
+    run = RunRecord(run_started_at, item_id, "ok", len(raw), inserted, skipped, gap, None, source)
     record_run(conn, run)
     if gap != GAP_NONE:
-        log.warning("item=%d gap=%s (oldest in response %s)", item.id, gap, oldest)
+        log.warning("item=%d gap=%s (oldest in response %s)", item_id, gap, oldest)
     return run
 
 
@@ -72,7 +73,7 @@ def run_fetch(
             sleep(interval)
         started = now()
         try:
-            run = fetch_item(conn, item, started, get, sleep)
+            run = fetch_and_store(conn, item.id, started, "job", get, sleep)
         except Exception as e:  # never let one item stop the rest
             log.exception("item=%d unexpected error", item.id)
             run = RunRecord(started, item.id, "error", 0, 0, 0, GAP_NONE, f"unexpected: {e}")

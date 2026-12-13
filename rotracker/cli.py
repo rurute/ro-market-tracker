@@ -15,27 +15,34 @@ from rotracker.fetch import now_jst
 from rotracker.items import import_config_if_empty
 from rotracker.jobs import run_job_logged
 from rotracker.logsetup import setup_logging
+from rotracker.paths import AppPaths, app_paths, is_frozen
 from rotracker.server import make_server
 
 log = logging.getLogger("rotracker")
+
+APP_ONLY_MESSAGE = "アプリはビルドした .exe でだけ動きます。開発では serve を使ってください"
 
 
 def _today() -> str:
     return datetime.now(ZoneInfo("Asia/Tokyo")).strftime("%Y-%m-%d")
 
 
-def _parser() -> argparse.ArgumentParser:
+def _parser(paths: AppPaths | None = None) -> argparse.ArgumentParser:
+    """No subcommand (optionally `--minimized`) starts the Windows app; fetch / serve as before."""
+    if paths is None:
+        paths = app_paths()
     p = argparse.ArgumentParser(prog="rotracker")
-    sub = p.add_subparsers(dest="command", required=True)
+    p.add_argument("--minimized", action="store_true", help="start the app in the tray (built .exe only)")
+    sub = p.add_subparsers(dest="command")
     s = sub.add_parser("fetch")
     s.add_argument("--config", type=Path, default=Path("config.yaml"))
-    s.add_argument("--db", type=Path, default=Path("data/market.db"))
-    s.add_argument("--log-dir", type=Path, default=Path("logs"))
+    s.add_argument("--db", type=Path, default=paths.db)
+    s.add_argument("--log-dir", type=Path, default=paths.log_dir)
     s = sub.add_parser("serve")
     s.add_argument("--port", type=int, default=8765)
-    s.add_argument("--db", type=Path, default=Path("data/market.db"))
+    s.add_argument("--db", type=Path, default=paths.db)
     s.add_argument("--config", type=Path, default=Path("config.yaml"))
-    s.add_argument("--log-dir", type=Path, default=Path("logs"))
+    s.add_argument("--log-dir", type=Path, default=paths.log_dir)
     return p
 
 
@@ -56,22 +63,24 @@ def _import_config(conn, config_path: Path, now: str) -> bool:
 
 def _cmd_fetch(args, get, sleep, now, slot_kwargs) -> int:
     run_start = now()  # one clock reading: import time and job start (card prices are valued as of it)
-    conn = connect(args.db)
-    try:
-        if not _import_config(conn, args.config, run_start):
-            return 2
-    finally:
-        conn.close()
+    if not is_frozen():  # the .exe never reads config.yaml (and does not bundle PyYAML)
+        conn = connect(args.db)
+        try:
+            if not _import_config(conn, args.config, run_start):
+                return 2
+        finally:
+            conn.close()
     return run_job_logged(args.db, get=get, sleep=sleep, now=now, run_start=run_start, slot_kwargs=slot_kwargs)
 
 
 def _cmd_serve(args, get, sleep, now, slot_kwargs) -> int:
-    conn = connect(args.db)
-    try:
-        if not _import_config(conn, args.config, now()):
-            return 2
-    finally:
-        conn.close()
+    if not is_frozen():
+        conn = connect(args.db)
+        try:
+            if not _import_config(conn, args.config, now()):
+                return 2
+        finally:
+            conn.close()
     server = make_server(args.db, args.port, get=get, sleep=sleep, now=now, slot_kwargs=slot_kwargs)
     try:
         log.info("serving at http://127.0.0.1:%d/", server.server_address[1])
@@ -85,7 +94,18 @@ def _cmd_serve(args, get, sleep, now, slot_kwargs) -> int:
 
 def main(argv: list[str] | None = None, *, _get=None, _sleep=None, _now=None, _slot_kwargs=None) -> int:
     """Entry point. `_get` / `_sleep` / `_now` are test hooks replacing HTTP, waiting and the clock."""
-    args = _parser().parse_args(argv)
+    paths = app_paths()
+    args = _parser(paths).parse_args(argv)
+    if args.command is None:
+        # Source runs must not start the app: sys.executable would be python.exe, which would then be
+        # registered as the task / startup entry (and the WSL task would be removed).
+        if not is_frozen():
+            print(APP_ONLY_MESSAGE, file=sys.stderr)
+            return 2
+        setup_logging(paths.log_dir, _today)
+        from rotracker.app import run  # Windows only; imports pywebview / pystray
+
+        return run(args.minimized, paths)
     setup_logging(args.log_dir, _today)
     cmd = _cmd_serve if args.command == "serve" else _cmd_fetch
     return cmd(args, _get or http_get, _sleep or time.sleep, _now or now_jst, _slot_kwargs)

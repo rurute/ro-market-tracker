@@ -38,3 +38,13 @@ test("filterTrades by refine, card, grade", () => {
   assert.deepEqual(filterTrades(trades, { ...all, grade: new Set([2]) }, NOW).map((x) => x[1]), [3]);
   assert.equal(filterTrades(trades, all, NOW).length, 3);
 });
+
+test("hoursSince and staleness", () => {
+  const { hoursSince, STALE_HOURS } = require("../../rotracker/report_assets/aggregate.js");
+  const now = Date.parse("2026-12-13T20:00:00");
+  assert.equal(hoursSince(now, "2026-12-13T12:00:00"), 8);
+  assert.equal(hoursSince(now, null), Infinity);
+  assert.equal(STALE_HOURS, 7);
+  assert.ok(hoursSince(now, "2026-12-13T12:00:00") > STALE_HOURS);
+  assert.ok(!(hoursSince(now, "2026-12-13T15:00:00") > STALE_HOURS));
+});

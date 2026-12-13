@@ -27,7 +27,10 @@ def load_config(path: Path) -> list[ItemConfig]:
     try:
         data = yaml.safe_load(text)
     except yaml.YAMLError as e:
-        raise ConfigError(f"{path}: invalid YAML ({e})") from None
+        mark = getattr(e, "problem_mark", None)
+        where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+        problem = getattr(e, "problem", None) or "syntax error"
+        raise ConfigError(f"{path}: invalid YAML{where}: {problem}") from None
 
     if not isinstance(data, dict) or not isinstance(data.get("items"), list) or not data["items"]:
         raise ConfigError(f"{path}: 'items' must be a non-empty list")

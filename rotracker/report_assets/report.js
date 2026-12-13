@@ -35,7 +35,16 @@
 
   function renderStatus() {
     const header = document.getElementById("status");
-    header.append(el("h1", {}, "RO 相場トラッカー"), el("div", { class: "muted" }, `生成: ${data.generated_at.replace("T", " ")}`));
+    const now = Date.now();
+    const staleNote = (iso) => {
+      const h = ROAgg.hoursSince(now, iso);
+      return h > ROAgg.STALE_HOURS ? (h === Infinity ? "（成功なし）" : `（${Math.floor(h)} 時間更新なし）`) : "";
+    };
+    const genStale = staleNote(data.generated_at);
+    header.append(
+      el("h1", {}, "RO 相場トラッカー"),
+      el("div", { class: genStale ? "err" : "muted" }, `生成: ${data.generated_at.replace("T", " ")}${genStale}${genStale ? " — 定期実行が止まっていないか確認してください" : ""}`)
+    );
     if (!data.items.length) {
       header.append(el("p", {}, "まだデータがありません。fetch を実行してください。"));
       return;
@@ -44,7 +53,9 @@
     table.append(el("tr", {}, el("th", {}, "アイテム"), el("th", {}, "最終成功"), el("th", {}, "直近7日の問題")));
     for (const item of data.items) {
       const last = item.last_success_at ? item.last_success_at.replace("T", " ") : "なし";
-      const lastCell = el("td", { class: item.last_status === "error" ? "err" : "" }, last + (item.last_status === "error" ? "（直近は失敗）" : ""));
+      const stale = item.last_success_at ? staleNote(item.last_success_at) : "";
+      const bad = item.last_status === "error" || stale;
+      const lastCell = el("td", { class: bad ? "err" : "" }, last + (item.last_status === "error" ? "（直近は失敗）" : "") + stale);
       const probs = el("td");
       if (!item.problems.length) probs.append("なし");
       for (const p of item.problems.slice(0, 5)) {

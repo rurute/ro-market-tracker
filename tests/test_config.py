@@ -51,6 +51,23 @@ class ConfigTest(unittest.TestCase):
             load_config(p)
         self.assertIn("25865", str(cm.exception))
 
+    def test_yaml_syntax_error_is_one_line(self):
+        p = self.write("items:\n  - id: 1\n  - [unclosed\n")
+        with self.assertRaises(ConfigError) as cm:
+            load_config(p)
+        self.assertNotIn("\n", str(cm.exception))
+        self.assertIn("line", str(cm.exception))
+
+    def test_cli_config_error_logged(self):
+        from rotracker.cli import main
+
+        p = self.write("items: []\n")
+        logs = self.tmp / "logs"
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(main(["fetch", "--config", str(p), "--log-dir", str(logs)]), 2)
+        text = "".join(f.read_text(encoding="utf-8") for f in logs.glob("*.log"))
+        self.assertIn("config error", text)
+
     def test_cli_config_error_exit_2(self):
         from rotracker.cli import main
 

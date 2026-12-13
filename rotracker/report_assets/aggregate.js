@@ -40,7 +40,15 @@
     });
   }
 
-  const api = { filterTrades, dailyStats };
+  // A run is every 3 hours; more than about two missed runs means collection has stopped.
+  const STALE_HOURS = 7;
+
+  function hoursSince(nowMs, iso) {
+    if (!iso) return Infinity;
+    return (nowMs - Date.parse(iso)) / 3600000;
+  }
+
+  const api = { filterTrades, dailyStats, hoursSince, STALE_HOURS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof window !== "undefined") window.ROAgg = api;
 })(this);

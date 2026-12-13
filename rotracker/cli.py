@@ -55,7 +55,10 @@ def _cmd_fetch(args, get, sleep) -> int:
     try:
         items = load_config(args.config)
     except ConfigError as e:
-        print(f"config error: {e}", file=sys.stderr)
+        # Logged (not only printed) so a broken config is visible when run by the scheduler.
+        log.error("config error: %s", e)
+        if not log.handlers:
+            print(f"config error: {e}", file=sys.stderr)
         return 2
     log.info("fetch start: %d items", len(items))
     conn = connect(args.db)

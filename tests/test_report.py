@@ -81,6 +81,18 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(data["items"][0]["name"], "悪い</script><b>名前")
         self.assertIn("https://cdn.jsdelivr.net/npm/chart.js@4", html)
 
+    def test_render_payload_has_no_raw_angle_brackets(self):
+        raw = dict(rows(25865)[0], item_name="<!--<script>x")
+        insert_trades(self.conn, assign_trade_keys([normalize_trade(raw, 1)]), NOW)
+        record_run(self.conn, run(NOW, 1, status="error", error="response is not JSON: '<!--[if IE]><script'"))
+        html = render_report(build_report_data(self.conn, NOW))
+        m = re.search(r'<script id="data" type="application/json">(.*?)</script>', html, re.S)
+        payload = m.group(1)
+        self.assertNotIn("<", payload)
+        data = json.loads(payload)
+        self.assertEqual(data["items"][0]["name"], "<!--<script>x")
+        self.assertIn("<script", data["items"][0]["problems"][0]["detail"])
+
     def test_write_report_atomic(self):
         load_items(self.conn, 25865)
         out = self.tmp / "out" / "report.html"

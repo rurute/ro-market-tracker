@@ -73,7 +73,11 @@ def build_report_data(conn: sqlite3.Connection, generated_at: str) -> dict:
 
 
 def render_report(data: dict) -> str:
-    payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+    # Escape <, > and & so no API string can change how the HTML tokenizer reads the script block.
+    payload = (
+        json.dumps(data, ensure_ascii=False)
+        .replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    )
     css = (ASSETS / "report.css").read_text(encoding="utf-8")
     agg = (ASSETS / "aggregate.js").read_text(encoding="utf-8")
     app = (ASSETS / "report.js").read_text(encoding="utf-8")

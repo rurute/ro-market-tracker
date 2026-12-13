@@ -295,3 +295,23 @@ README.md
 - [ ] **Step 4: タスクの登録は自動で行わない。** Windows の設定を変えるので、ユーザーに確認を取ってから `powershell.exe -ExecutionPolicy Bypass -File scripts/register-task.ps1` を実行する。登録したら `Get-ScheduledTask -TaskName "RO market tracker" | Get-ScheduledTaskInfo` で次回の実行時刻を確かめる
 - [ ] **Step 5: README を書く**
 - [ ] **Step 6: コミット** `feat: scheduler scripts and README`
+
+---
+
+## レビューの記録
+
+Codex（`codex exec`、read-only、ephemeral）による独立レビュー。要求源は承認済みの spec（承認時の HEAD c6f0287）。Codex 側に MCP サーバの設定はなく、どの回も起動ログは clean だった。run directory は `.ai/v01-run/` の下（git 管理外）。
+
+| 回 | run directory | 対象 HEAD | 比較元 | verdict | 採用 |
+|---|---|---|---|---|---|
+| 1 | `20261213-120133-plan` | f5189bc | なし（新規の文書） | CHANGES_REQUESTED | 採用（0・A〜D を満たす） |
+| 2 | `20261213-120405-plan` | ab0da92 | f5189bc | APPROVE | 採用（0・A〜D を満たす） |
+
+- 直した D（1 回目）
+  - F1: 取りこぼしの判定で、正規化できた行の最古を使っていた。spec は「応答の最古」を求めている。→ `parse_log_date` を追加し、応答の全行から最古を求めるようにした。どの行も解釈できないときの規則とテストも追加した（Task 2・4・5）。
+  - F2: `node --test tests/js/` ではテストファイルを実行できない。→ ファイルを指定するようにした（Task 6）。
+  - F3: URL のテストの期待値を、実装側の定数から作っていた。→ spec の文字列をそのまま書くようにした（Task 3）。
+  - F4: 実アクセスの回数の記述が矛盾していた。→ 2 回の実行・計 4 リクエスト（リトライが起きれば最大 8）と明記した（Task 7）。
+- S・H: なし。
+- 残る限界: レビュアは PowerShell・タスクスケジューラ・ブラウザの表示・実際の API を確かめていない。
+- APPROVE は、文書が要求源と整合しているというレビュアの判定である。実装済み・テスト成功・HUMAN の承認のどれでもない。

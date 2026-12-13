@@ -1,8 +1,8 @@
-// Dashboard: tiles for every item + the detail of one selected item.
+// Dashboard: tiles for every item + the detail of one selected item, read from the local server's API.
 // Depends on Chart.js (CDN) and ROAgg (aggregate.js). All calculations live in ROAgg.
 (function () {
   "use strict";
-  const data = JSON.parse(document.getElementById("data").textContent);
+  let data = null; // /api/dashboard: generated_at, job_last_run_at, job_stale, schedule_hint, items
   const I = ROAgg.I;
   const N = ROAgg.compactNumber;
   const VIEWS = {
@@ -27,6 +27,28 @@
     ["grade", "超越", I.grade, (v) => (v ? `★${v}` : "なし")],
     ["card", "カード", I.card, (v) => (v ? "あり" : "なし")],
   ];
+  // Screen copy (spec §2, plan Global Constraints).
+  const T = {
+    tracking: "追跡中",
+    paused: "停止中",
+    add: "＋追加",
+    cached: "7 日以内に検索済み（公式には問い合わせていません）",
+    notFound: "見つかりません",
+    tooShort: "2 文字以上で検索してください",
+    searchFailed: "検索に失敗しました。少し待ってからもう一度",
+    crowded: "混み合っています。少し待ってからもう一度",
+    busy: "別の取得の途中です",
+    updating: "更新中…",
+    confirmStop: "追跡をやめますか？ データは残り、もう一度検索して追加すれば履歴ごと戻ります",
+    pausedDetail: "停止中・タイルを押すと再開",
+    removed: "このアイテムは外されています。検索から追加してください",
+    addFirst: "検索から追加してください",
+    addOrResume: "検索から追加するか、停止中のタイルを押して再開してください",
+    neverFetched: "まだ取得していません",
+    jobStale: "定期実行が止まっていないか確認してください",
+    scheduleHint: "定期実行が 3 時間ごとのままかもしれません。scripts/register-task.ps1 を実行し直してください",
+  };
+  const NOTE_TEXT = { busy: T.busy, crowded: T.crowded };
 
   function el(tag, attrs, ...children) {
     const e = document.createElement(tag);
@@ -41,31 +63,59 @@
   const zeny = (v) => Math.round(v).toLocaleString("ja-JP") + "z"; // exact value (tooltips)
   const pct = (x) => `${x >= 0 ? "+" : "−"}${Math.abs(x).toFixed(1)}%`;
   const when = (iso) => iso.slice(5, 16).replace("-", "/").replace("T", " ");
+  const monthDay = (iso) => `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`;
   const arrowClass = (a) => (a === "↑" ? "up" : a === "↓" ? "down" : "flat");
 
+  // Every call carries the header the server requires for POST and search (spec §4).
+  async function api(path, opts) {
+    const o = opts || {};
+    const init = { method: o.method || "GET", headers: { "X-RO-Tracker": "1" } };
+    if (o.body !== undefined) {
+      init.headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(o.body);
+    }
+    const res = await fetch(path, init);
+    let body = null;
+    try {
+      body = await res.json();
+    } catch (e) {
+      // A body that is not JSON leaves only the status code to go on.
+    }
+    return { ok: res.ok, status: res.status, body };
+  }
+
   // ---- per-item model -------------------------------------------------------
-  const nowMs = Date.now();
-  const stale = (iso) => ROAgg.hoursSince(nowMs, iso) > ROAgg.STALE_HOURS;
-  const models = data.items.map((item) => {
+  let models = [];
+
+  function buildModel(item, previous) {
     const distinct = (idx) => [...new Set(item.trades.map((t) => t[idx]))].sort((a, b) => a - b);
     const groups = GROUPS.map(([key, label, idx, fmt]) => ({ key, label, fmt, values: distinct(idx) })).filter((g) => g.values.length > 1);
     const combos = ROAgg.topCombos(item.trades);
     const filters = { refine: null, enchant: null, grade: null, card: null };
-    if (combos.length > 1) {
+    if (previous && previous.item.trades.length) {
+      // Keep what the person picked, as far as the new data still has those values.
+      for (const g of groups) {
+        const kept = previous.filters[g.key] ? [...previous.filters[g.key]].filter((v) => g.values.includes(v)) : [];
+        filters[g.key] = kept.length ? new Set(kept) : null;
+      }
+    } else if (combos.length > 1) {
       const top = combos[0];
       for (const [key, v] of [["refine", top.refine], ["enchant", top.enchant], ["grade", top.grade]]) {
         if (groups.some((g) => g.key === key)) filters[key] = new Set([v]);
       }
     }
-    const failing = item.last_status === "error" || !item.last_success_at || stale(item.last_success_at);
     return {
       item, groups, combos, filters,
       historyStart: item.trades.length ? item.trades[0][I.date].slice(0, 10) : null,
-      warn: failing ? "err" : item.problems.length ? "warn" : null,
+      warn: item.alert ? "err" : item.problems.length ? "warn" : null,
+      pending: false, // a request for this item is under way ("更新中…")
+      note: null, // { text, cls } shown in the detail heading after a request
     };
-  });
+  }
+  const findModel = (id) => models.find((m) => m.item.item_id === id);
+  const firstActive = () => models.find((m) => m.item.status === "active");
 
-  const state = { view: "short", selected: null, combosOpen: false };
+  const state = { view: "short", selected: null, combosOpen: false, notice: null };
 
   function selectedTrades(m) {
     return ROAgg.filterTrades(m.item.trades, { days: null, ...m.filters }, data.generated_at);
@@ -78,6 +128,158 @@
     if (l.value == null) return l.missing === "history" && l.historyDays > 0 ? `データ ${l.historyDays} 日分（${n} 日分たまると表示）` : "データなし";
     return null;
   }
+  function renderAll() {
+    renderTop();
+    renderTiles();
+    renderDetail();
+  }
+
+  // ---- search -----------------------------------------------------------------
+  const searchInput = el("input", { type: "search", placeholder: "アイテム名", "aria-label": "アイテム名で検索" });
+  const searchDrop = el("div", { class: "drop", hidden: "" });
+  const searchBox = el("form", {
+    class: "search", role: "search",
+    onsubmit: (e) => { e.preventDefault(); runSearch(searchInput.value); },
+  }, searchInput, el("button", { type: "submit" }, "検索"), searchDrop);
+  let searchSeq = 0;
+
+  function showDrop(...rows) {
+    searchDrop.textContent = "";
+    searchDrop.append(...rows);
+    searchDrop.hidden = false;
+  }
+  function hideDrop() {
+    searchDrop.hidden = true;
+  }
+  searchInput.addEventListener("keydown", (e) => { if (e.key === "Escape") hideDrop(); });
+
+  async function runSearch(raw) {
+    const query = raw.normalize("NFKC").trim();
+    const seq = ++searchSeq;
+    if ([...query].length < 2) {
+      showDrop(el("div", { class: "dmsg muted" }, T.tooShort));
+      return;
+    }
+    showDrop(el("div", { class: "dmsg muted" }, "検索中…"));
+    let r = null;
+    try {
+      r = await api(`/api/search?q=${encodeURIComponent(query)}`);
+    } catch (e) {
+      r = null;
+    }
+    if (seq !== searchSeq) return; // a newer search has replaced this one
+    if (!r || !r.ok) {
+      const text = r && r.status === 400 ? T.tooShort : r && r.status === 503 ? T.crowded : T.searchFailed;
+      showDrop(el("div", { class: "dmsg err" }, text));
+      return;
+    }
+    const cands = r.body.candidates || [];
+    const rows = cands.map((c) => {
+      const tag = c.status === "active" ? el("span", { class: "tag" }, T.tracking)
+        : c.status === "paused" ? el("span", { class: "tag" }, T.paused)
+        : el("span", { class: "tag plus" }, T.add);
+      return el("button", { type: "button", class: "cand", onclick: () => pickCandidate(c) }, el("span", {}, c.name), tag);
+    });
+    if (!rows.length) rows.push(el("div", { class: "dmsg muted" }, T.notFound));
+    if (r.body.cached) rows.push(el("div", { class: "dnote" }, T.cached));
+    showDrop(...rows);
+  }
+
+  function pickCandidate(c) {
+    hideDrop();
+    if (c.status === "active" || c.status === "paused") {
+      select(c.item_id);
+      openItem(c.item_id);
+    } else {
+      addItem(c.item_id, c.name);
+    }
+  }
+
+  // ---- talking to the server --------------------------------------------------
+  // Only called when a person clicks a tile or a search candidate: never on load (spec §2).
+  async function openItem(id) {
+    const m = findModel(id);
+    if (m && m.pending) return;
+    if (m) {
+      m.pending = true;
+      m.note = null;
+      renderDetail();
+    }
+    let r = null;
+    try {
+      r = await api(`/api/items/${id}/open`, { method: "POST" });
+    } catch (e) {
+      r = null;
+    }
+    applyItemResponse(id, r);
+  }
+
+  async function addItem(id, name) {
+    let m = findModel(id);
+    if (m && m.pending) return;
+    if (!m) {
+      // A tile at once, filled in when the server answers.
+      m = buildModel({ item_id: id, name, trades: [], last_success_at: null, last_status: null, problems: [], status: "active", paused_at: null, overdue: false, alert: false });
+      models.push(m);
+    }
+    m.pending = true;
+    m.note = null;
+    select(id);
+    let r = null;
+    try {
+      r = await api("/api/items", { method: "POST", body: { item_id: id, name } });
+    } catch (e) {
+      r = null;
+    }
+    applyItemResponse(id, r);
+  }
+
+  // Response of /open or POST /api/items: {item, note}, or 409 when the item was removed.
+  function applyItemResponse(id, r) {
+    const idx = models.findIndex((x) => x.item.item_id === id);
+    if (r && r.ok) {
+      const m = buildModel(r.body.item, idx >= 0 ? models[idx] : null);
+      if (NOTE_TEXT[r.body.note]) m.note = { text: NOTE_TEXT[r.body.note], cls: "warn" };
+      if (idx >= 0) models[idx] = m;
+      else models.push(m);
+    } else if (r && r.status === 409) {
+      if (idx >= 0) models.splice(idx, 1);
+      if (state.selected === id) {
+        state.selected = null;
+        state.notice = T.removed;
+      }
+    } else if (idx >= 0) {
+      models[idx].pending = false;
+      models[idx].note = { text: (r && r.body && r.body.error) || "サーバーに接続できませんでした", cls: "err" };
+    }
+    renderAll();
+  }
+
+  async function stopTracking(id) {
+    closeMenus();
+    if (!window.confirm(T.confirmStop)) return;
+    let r = null;
+    try {
+      r = await api(`/api/items/${id}/remove`, { method: "POST" });
+    } catch (e) {
+      r = null;
+    }
+    if (!r || !r.ok) {
+      window.alert(`追跡をやめられませんでした（${(r && r.body && r.body.error) || "サーバーに接続できませんでした"}）`);
+      return;
+    }
+    const idx = models.findIndex((x) => x.item.item_id === id);
+    if (idx >= 0) models.splice(idx, 1);
+    if (state.selected === id) {
+      const a = firstActive();
+      if (a) select(a.item.item_id);
+      else {
+        state.selected = null;
+        setHash(null);
+      }
+    }
+    renderAll();
+  }
 
   // ---- header and fetch status ---------------------------------------------
   function renderTop() {
@@ -88,41 +290,42 @@
       seg.append(el("button", {
         type: "button", class: key === state.view ? "on" : "",
         title: `直近 ${v.days} 日・${v.lines[0]} 日線と ${v.lines[1]} 日線`,
-        onclick: () => { state.view = key; renderTop(); renderTiles(); renderDetail(); },
+        onclick: () => { state.view = key; renderAll(); },
       }, v.label));
     }
-    const genStale = stale(data.generated_at);
-    const level = genStale || models.some((m) => m.warn === "err") ? "err" : models.some((m) => m.warn) ? "warn" : "ok";
-    const h = ROAgg.hoursSince(nowMs, data.generated_at);
-    const msg = genStale
-      ? `● ${Math.floor(h)} 時間更新なし — 定期実行が止まっていないか確認してください`
+    const level = data.job_stale || models.some((m) => m.warn === "err") ? "err" : models.some((m) => m.warn) ? "warn" : "ok";
+    const msg = data.job_stale ? `● ${T.jobStale}`
       : level === "err" ? "● 取得に失敗しているアイテムがあります"
       : level === "warn" ? "● 直近 7 日に問題が記録されたアイテムがあります"
-      : "● 全アイテム取得 OK";
-    top.append(el("h1", {}, "RO 相場トラッカー"), seg, el("span", { class: `state ${level}` }, msg),
-      el("span", { class: "muted" }, `更新 ${data.generated_at.slice(0, 16).replace("T", " ")}`));
+      : data.job_last_run_at && models.length ? "● 全アイテム取得 OK"
+      : null;
+    const parts = [el("h1", {}, "RO 相場トラッカー"), seg, searchBox,
+      msg ? el("span", { class: `state ${level}` }, msg) : null,
+      data.schedule_hint ? el("span", { class: "state warn" }, `● ${T.scheduleHint}`) : null,
+      el("span", { class: "muted" }, data.job_last_run_at ? `最終更新 ${data.job_last_run_at.slice(0, 16).replace("T", " ")}` : T.neverFetched)];
+    top.append(...parts.filter((p) => p != null));
     renderStatusDetail(level);
   }
 
   function renderStatusDetail(level) {
     const box = document.getElementById("status-detail");
     box.textContent = "";
-    if (!data.items.length) return;
+    if (!models.length) return;
     const det = el("details", {}, el("summary", {}, "取得の状態"));
     if (level !== "ok") det.open = true;
     const table = el("table", {}, el("tr", {}, el("th", {}, "アイテム"), el("th", {}, "最終成功"), el("th", {}, "直近 7 日の問題")));
     for (const m of models) {
       const it = m.item;
       const last = it.last_success_at ? it.last_success_at.replace("T", " ") : "なし";
-      const h = ROAgg.hoursSince(nowMs, it.last_success_at);
-      const note = (it.last_status === "error" ? "（直近は失敗）" : "") + (it.last_success_at && stale(it.last_success_at) ? `（${Math.floor(h)} 時間更新なし）` : "");
+      const paused = it.status === "paused";
+      const note = (paused ? `（${T.paused}）` : it.overdue ? "（期限を過ぎても更新なし）" : "") + (it.last_status === "error" ? "（直近は失敗）" : "");
       const probs = el("td");
       if (!it.problems.length) probs.append("なし");
       for (const p of it.problems.slice(0, 5)) {
         probs.append(el("div", { class: p.kind === "error" ? "err" : "warn" }, `${p.at.replace("T", " ")} ${KIND_LABEL[p.kind] || p.kind}${p.detail ? "（" + p.detail + "）" : ""}`));
       }
       if (it.problems.length > 5) probs.append(el("div", { class: "muted" }, `ほか ${it.problems.length - 5} 件`));
-      table.append(el("tr", {}, el("td", {}, it.name), el("td", { class: note ? "err" : "" }, last + note), probs));
+      table.append(el("tr", {}, el("td", {}, it.name), el("td", { class: it.alert ? "err" : paused ? "muted" : "" }, last + note), probs));
     }
     det.append(table);
     box.append(det);
@@ -157,36 +360,67 @@
     return [el("span", {}, `${n}日線`), el("span", {}, N(l.value), ch)];
   }
 
+  function closeMenus() {
+    document.querySelectorAll(".menupop").forEach((p) => p.remove());
+  }
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest(".menupop, .menu")) closeMenus();
+    if (!searchBox.contains(e.target)) hideDrop();
+  });
+
+  function toggleMenu(tile, id) {
+    const open = tile.querySelector(".menupop");
+    closeMenus();
+    if (open) return;
+    const stop = el("button", { type: "button", onclick: (e) => { e.stopPropagation(); stopTracking(id); } }, "追跡をやめる");
+    tile.append(el("div", { class: "menupop", role: "menu" }, stop));
+    stop.focus();
+  }
+
+  function clickTile(id) {
+    select(id);
+    openItem(id);
+  }
+
   function renderTiles() {
     const box = document.getElementById("tiles");
     box.textContent = "";
-    if (!models.length) {
-      box.append(el("p", {}, "まだデータがありません。fetch を実行してください。"));
-      return;
-    }
     const dates = viewDates();
     for (const m of models) {
       const it = m.item;
-      const tile = el("button", {
-        type: "button", class: "tile" + (it.item_id === state.selected ? " sel" : ""),
-        "data-item": String(it.item_id), onclick: () => select(it.item_id),
+      const paused = it.status === "paused";
+      const tile = el("div", {
+        class: "tile" + (it.item_id === state.selected ? " sel" : "") + (paused ? " paused" : ""),
+        role: "button", tabindex: "0", "data-item": String(it.item_id),
+        onclick: () => clickTile(it.item_id),
       });
+      tile.addEventListener("keydown", (e) => {
+        if (e.target === tile && (e.key === "Enter" || e.key === " ")) {
+          e.preventDefault();
+          clickTile(it.item_id);
+        }
+      });
+      tile.append(el("button", {
+        type: "button", class: "menu", title: "メニュー", "aria-label": "メニュー", "aria-haspopup": "menu",
+        onclick: (e) => { e.stopPropagation(); toggleMenu(tile, it.item_id); },
+      }, "⋯"));
       tile.append(el("div", { class: "tname" }, m.warn ? el("span", { class: `mark ${m.warn}`, title: "取得の状態を確認" }, "⚠ ") : null, it.name));
       if (m.combos.length > 1) tile.append(el("div", { class: "tcombo" }, ROAgg.selectionLabel(m.filters)));
       const sel = selectedTrades(m);
       const s = ROAgg.summarize(sel, data.generated_at, m.historyStart);
       if (!s.latest) {
         tile.append(el("div", { class: "tempty" }, "データなし"));
-        box.append(tile);
-        continue;
+      } else {
+        tile.append(
+          el("div", { class: "tprice" }, N(s.latest.price)),
+          el("div", { class: "tsub" }, `直近 ${when(s.latest.log_date)}${s.latest.adjusted ? "（カード除外）" : ""}`),
+          el("div", { class: "tlines" }, ...tileLine(7, s.line7), ...tileLine(28, s.line28)),
+          sparkline(ROAgg.rollingMedian(sel, 7, dates, m.historyStart).map((p) => p.value))
+        );
       }
-      tile.append(
-        el("div", { class: "tprice" }, N(s.latest.price)),
-        el("div", { class: "tsub" }, `直近 ${when(s.latest.log_date)}${s.latest.adjusted ? "（カード除外）" : ""}`),
-        el("div", { class: "tlines" }, ...tileLine(7, s.line7), ...tileLine(28, s.line28)),
-        sparkline(ROAgg.rollingMedian(sel, 7, dates, m.historyStart).map((p) => p.value))
-      );
-      if (s.band && s.band.position) {
+      if (paused) {
+        tile.append(el("div", { class: "pausedtag" }, `停止中（${it.paused_at ? monthDay(it.paused_at) : "?"} から）・開くと再開`));
+      } else if (s.band && s.band.position) {
         const [label, cls] = POSITION[s.band.position];
         tile.append(el("span", { class: `badge ${cls}` }, label));
       }
@@ -197,15 +431,20 @@
   // ---- detail panel -----------------------------------------------------------
   let charts = [];
 
+  function setHash(id) {
+    try {
+      history.replaceState(null, "", id == null ? location.pathname + location.search : `#item-${id}`);
+    } catch (e) {
+      // Losing the hash only loses the selection on reload.
+    }
+  }
+
   function select(id) {
     state.selected = id;
+    state.notice = null;
     renderTiles();
     renderDetail();
-    try {
-      history.replaceState(null, "", `#item-${id}`);
-    } catch (e) {
-      // A browser that refuses this on file:// only loses the selection on reload.
-    }
+    setHash(id);
   }
 
   function chips(m) {
@@ -272,12 +511,20 @@
     charts.forEach((c) => c.destroy());
     charts = [];
     box.textContent = "";
-    const m = models.find((x) => x.item.item_id === state.selected);
-    if (!m) return;
+    const m = findModel(state.selected);
+    if (!m) {
+      const text = state.notice ? state.notice : !models.length ? T.addFirst : !firstActive() ? T.addOrResume : null;
+      if (text) box.append(el("p", { class: state.notice ? "dmsg-big err" : "dmsg-big muted" }, text));
+      return;
+    }
     const sel = selectedTrades(m);
     const s = ROAgg.summarize(sel, data.generated_at, m.historyStart);
+    const status = m.pending ? el("span", { class: "upd" }, T.updating)
+      : m.note ? el("span", { class: `upd ${m.note.cls}` }, m.note.text)
+      : m.item.status === "paused" ? el("span", { class: "upd muted" }, T.pausedDetail)
+      : null;
     box.append(el("div", { class: "dhead" },
-      el("h2", {}, `${m.item.name}`, el("span", { class: "muted small" }, `（ID ${m.item.item_id}）`)),
+      el("h2", {}, `${m.item.name}`, el("span", { class: "muted small" }, `（ID ${m.item.item_id}）`), status),
       s.short ? el("span", { class: "muted" }, `3 日線は 7 日線より ${pct(s.short.pct)}`) : null));
     if (m.groups.length) box.append(chips(m));
     const band = s.band ? `${N(s.band.q1)}〜${N(s.band.q3)}` : el("span", { class: "muted small" }, "データなし");
@@ -419,10 +666,29 @@
   }
 
   // ---- start ------------------------------------------------------------------
-  const fromHash = /^#item-(\d+)$/.exec(location.hash);
-  const wanted = fromHash ? Number(fromHash[1]) : null;
-  state.selected = models.some((m) => m.item.item_id === wanted) ? wanted : models.length ? models[0].item.item_id : null;
-  renderTop();
-  renderTiles();
-  renderDetail();
+  // Picks what to show without counting it as opened: no /open here (spec §2).
+  function autoSelect() {
+    const fromHash = /^#item-(\d+)$/.exec(location.hash);
+    const wanted = fromHash ? findModel(Number(fromHash[1])) : null;
+    const m = wanted || firstActive();
+    state.selected = m ? m.item.item_id : null;
+  }
+
+  async function start() {
+    let r = null;
+    try {
+      r = await api("/api/dashboard");
+    } catch (e) {
+      r = null;
+    }
+    if (!r || !r.ok) {
+      document.getElementById("detail").append(el("p", { class: "dmsg-big err" }, "データを読み込めませんでした。サーバーが動いているか確認してください"));
+      return;
+    }
+    data = r.body;
+    models = data.items.map((item) => buildModel(item));
+    autoSelect();
+    renderAll();
+  }
+  start();
 })();

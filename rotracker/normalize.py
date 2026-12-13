@@ -36,10 +36,23 @@ class Trade:
     star_piece: str | None
     mapname: str | None
     make_flag: int
+    has_card: int = 0
+    has_enchant: int = 0
 
 
 class BadTradeRow(ValueError):
     pass
+
+
+def is_card_name(name: str | None) -> bool:
+    return bool(name) and name.endswith("カード")
+
+
+def slot_flags(slots: list[str | None]) -> tuple[int, int]:
+    filled = [s for s in slots if s]
+    has_card = int(any(is_card_name(s) for s in filled))
+    has_enchant = int(any(not is_card_name(s) for s in filled))
+    return has_card, has_enchant
 
 
 def parse_log_date(value: object) -> str | None:
@@ -101,6 +114,8 @@ def normalize_trade(raw: dict, item_id: int) -> Trade:
         raise BadTradeRow(f"item_count: must be positive: {count}")
     if price < 0:
         raise BadTradeRow(f"price: must not be negative: {price}")
+    slots = [_opt_text(raw.get(f"card{i}")) for i in range(1, 5)]
+    has_card, has_enchant = slot_flags(slots)
     return Trade(
         item_id=item_id,
         item_name=_name(raw.get("item_name")),
@@ -113,10 +128,10 @@ def normalize_trade(raw: dict, item_id: int) -> Trade:
         refining_level=_opt_int(raw, "refining_level"),
         grade_level=_opt_int(raw, "GradeLevel"),
         card_flag=_opt_int(raw, "card_flag"),
-        card1=_opt_text(raw.get("card1")),
-        card2=_opt_text(raw.get("card2")),
-        card3=_opt_text(raw.get("card3")),
-        card4=_opt_text(raw.get("card4")),
+        card1=slots[0],
+        card2=slots[1],
+        card3=slots[2],
+        card4=slots[3],
         rand_option1=_opt_text(raw.get("RandOption1")),
         rand_option2=_opt_text(raw.get("RandOption2")),
         rand_option3=_opt_text(raw.get("RandOption3")),
@@ -126,6 +141,8 @@ def normalize_trade(raw: dict, item_id: int) -> Trade:
         star_piece=_opt_text(raw.get("star_piece")),
         mapname=_name(raw.get("mapname")),
         make_flag=_opt_int(raw, "make_flag"),
+        has_card=has_card,
+        has_enchant=has_enchant,
     )
 
 

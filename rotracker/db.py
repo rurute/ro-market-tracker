@@ -5,24 +5,35 @@ import sqlite3
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
-from rotracker.normalize import Trade
+from rotracker.normalize import Trade, slot_flags
 
 FULL_RESPONSE_SIZE = 1000
 GAP_NONE = "none"
 GAP_POSSIBLE = "possible_gap"
 GAP_AMBIGUOUS = "ambiguous_boundary"
+CARD_STATUS_RETRY = ("pending", "fetch_failed")
 
+_CARD_COLUMNS = {
+    "has_card": "INTEGER NOT NULL DEFAULT 0",
+    "has_enchant": "INTEGER NOT NULL DEFAULT 0",
+    "card_value": "REAL",
+    "adjusted_unit_price": "REAL",
+    "card_status": "TEXT NOT NULL DEFAULT 'none'",
+}
 _TRADE_COLUMNS = [f.name for f in fields(Trade)]
 
 
 def _column_sql() -> str:
     cols = []
     for f in fields(Trade):
+        if f.name in _CARD_COLUMNS:
+            continue
         t = f.type if isinstance(f.type, str) else f.type.__name__
         base = t.split("|")[0].strip()
         sql = {"int": "INTEGER", "float": "REAL", "str": "TEXT"}[base]
         not_null = "" if "None" in t else " NOT NULL"
         cols.append(f"{f.name} {sql}{not_null}")
+    cols += [f"{name} {sql}" for name, sql in _CARD_COLUMNS.items()]
     return ",\n  ".join(cols)
 
 
@@ -46,6 +57,11 @@ CREATE TABLE IF NOT EXISTS fetch_runs (
   error TEXT
 );
 CREATE INDEX IF NOT EXISTS fetch_runs_item ON fetch_runs (item_id, run_started_at);
+CREATE TABLE IF NOT EXISTS card_items (
+  name TEXT PRIMARY KEY,
+  item_id INTEGER,
+  looked_up_at TEXT NOT NULL
+);
 """
 
 
@@ -68,17 +84,40 @@ def connect(path: Path) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(_SCHEMA)
+    _migrate(conn)
     return conn
 
 
+def _migrate(conn: sqlite3.Connection) -> None:
+    existing = {r[1] for r in conn.execute("PRAGMA table_info(trades)")}
+    missing = [c for c in _CARD_COLUMNS if c not in existing]
+    if not missing:
+        return
+    with conn:
+        for name in missing:
+            conn.execute(f"ALTER TABLE trades ADD COLUMN {name} {_CARD_COLUMNS[name]}")
+        rows = conn.execute("SELECT id, card1, card2, card3, card4 FROM trades").fetchall()
+        updates = []
+        for r in rows:
+            has_card, has_enchant = slot_flags([r[1], r[2], r[3], r[4]])
+            updates.append((has_card, has_enchant, "pending" if has_card else "none", r[0]))
+        conn.executemany(
+            "UPDATE trades SET has_card = ?, has_enchant = ?, card_status = ? WHERE id = ?", updates
+        )
+
+
 def insert_trades(conn: sqlite3.Connection, keyed: list[tuple[str, Trade]], first_seen_at: str) -> int:
-    cols = ["trade_key", "first_seen_at", *_TRADE_COLUMNS]
+    cols = ["trade_key", "first_seen_at", *_TRADE_COLUMNS, "card_status"]
     sql = f"INSERT OR IGNORE INTO trades ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})"
     before = conn.total_changes
     with conn:
         conn.executemany(
             sql,
-            ([key, first_seen_at, *(getattr(t, c) for c in _TRADE_COLUMNS)] for key, t in keyed),
+            (
+                [key, first_seen_at, *(getattr(t, c) for c in _TRADE_COLUMNS),
+                 "pending" if t.has_card else "none"]
+                for key, t in keyed
+            ),
         )
     return conn.total_changes - before
 

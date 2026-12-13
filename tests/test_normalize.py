@@ -5,6 +5,7 @@ from pathlib import Path
 from rotracker.normalize import (
     BadTradeRow,
     assign_trade_keys,
+    is_card_name,
     normalize_trade,
     parse_log_date,
 )
@@ -95,3 +96,23 @@ class NormalizeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CardClassifyTest(unittest.TestCase):
+    def test_is_card_name(self):
+        for n in ["トリスカード", "[LoVA] 真化キマカード"]:
+            self.assertTrue(is_card_name(n), n)
+        for n in ["豪傑", "Def100%無視", "", None]:
+            self.assertFalse(is_card_name(n), n)
+
+    def test_has_card_and_enchant(self):
+        t = normalize_trade(sample_row(card3="極限の魔力"), 1)
+        self.assertEqual((t.has_card, t.has_enchant), (0, 1))
+        t = normalize_trade(sample_row(card1="トリスカード", card4="豪傑"), 1)
+        self.assertEqual((t.has_card, t.has_enchant), (1, 1))
+        t = normalize_trade(sample_row(), 1)
+        self.assertEqual((t.has_card, t.has_enchant), (0, 0))
+
+    def test_key_unchanged_by_new_fields(self):
+        key = assign_trade_keys([normalize_trade(sample_row(), 25865)])[0][0]
+        self.assertEqual(key, "d1faea1823daf91846c6b3971b933ceca289e470f7b82f97eb7b023c7483fd71:0")

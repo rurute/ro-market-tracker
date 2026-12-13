@@ -92,3 +92,84 @@ class DbTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+OLD_SCHEMA = """
+CREATE TABLE trades (
+  id INTEGER PRIMARY KEY, trade_key TEXT NOT NULL UNIQUE, first_seen_at TEXT NOT NULL,
+  item_id INTEGER NOT NULL, item_name TEXT, world_id INTEGER NOT NULL, world TEXT,
+  log_date TEXT NOT NULL, price_total INTEGER NOT NULL, item_count INTEGER NOT NULL,
+  unit_price REAL NOT NULL, refining_level INTEGER NOT NULL, grade_level INTEGER NOT NULL,
+  card_flag INTEGER NOT NULL, card1 TEXT, card2 TEXT, card3 TEXT, card4 TEXT,
+  rand_option1 TEXT, rand_option2 TEXT, rand_option3 TEXT, rand_option4 TEXT, rand_option5 TEXT,
+  attribute_stone TEXT, star_piece TEXT, mapname TEXT, make_flag INTEGER NOT NULL
+);
+CREATE INDEX trades_item_date ON trades (item_id, log_date);
+CREATE TABLE fetch_runs (
+  id INTEGER PRIMARY KEY, run_started_at TEXT NOT NULL, item_id INTEGER NOT NULL,
+  status TEXT NOT NULL, received INTEGER NOT NULL, inserted INTEGER NOT NULL,
+  skipped INTEGER NOT NULL, gap TEXT NOT NULL, error TEXT
+);
+"""
+
+
+def _old_row(key, card1=None, card3=None):
+    return (key, "2026-12-13T12:00:00", 470469, "x", 15, "Noatun", "2026-12-10T10:00:00",
+            1000, 1, 1000.0, 7, 0, 1, card1, None, card3, None,
+            None, None, None, None, None, None, None, "m", 0)
+
+
+class CardColumnsTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self._tmp.name) / "market.db"
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_new_columns_and_pending(self):
+        conn = connect(self.path)
+        insert_trades(conn, keyed_fixture("item_470469.json", 470469), "2026-12-13T12:00:00")
+        q = lambda sql: conn.execute(sql).fetchone()[0]
+        self.assertEqual(q("SELECT COUNT(*) FROM trades WHERE has_card = 1"), 2)
+        self.assertEqual(q("SELECT COUNT(*) FROM trades WHERE has_card = 1 AND card_status = 'pending'"), 2)
+        self.assertEqual(q("SELECT COUNT(*) FROM trades WHERE has_enchant = 1"), 46)
+        self.assertEqual(q("SELECT COUNT(*) FROM trades WHERE has_card = 0 AND card_status = 'none'"),
+                         q("SELECT COUNT(*) FROM trades") - 2)
+        self.assertIsNotNone(conn.execute("SELECT * FROM card_items").fetchall())
+        conn.close()
+
+    def _make_old_db(self):
+        import sqlite3
+        c = sqlite3.connect(self.path)
+        c.executescript(OLD_SCHEMA)
+        c.executemany(f"INSERT INTO trades (trade_key, first_seen_at, item_id, item_name, world_id, world,"
+                      f" log_date, price_total, item_count, unit_price, refining_level, grade_level, card_flag,"
+                      f" card1, card2, card3, card4, rand_option1, rand_option2, rand_option3, rand_option4,"
+                      f" rand_option5, attribute_stone, star_piece, mapname, make_flag) VALUES ({','.join('?' * 26)})",
+                      [_old_row("a:0", card1="トリスカード"), _old_row("b:0", card3="豪傑")])
+        c.commit()
+        c.close()
+
+    def _rows(self, conn):
+        return [tuple(r) for r in conn.execute(
+            "SELECT trade_key, has_card, has_enchant, card_status, card_value, adjusted_unit_price"
+            " FROM trades ORDER BY trade_key")]
+
+    def test_migrates_old_db(self):
+        self._make_old_db()
+        conn = connect(self.path)
+        self.assertEqual(self._rows(conn), [("a:0", 1, 0, "pending", None, None),
+                                            ("b:0", 0, 1, "none", None, None)])
+        conn.close()
+
+    def test_migration_idempotent(self):
+        self._make_old_db()
+        connect(self.path).close()
+        conn = connect(self.path)
+        conn.execute("UPDATE trades SET card_status = 'ok' WHERE trade_key = 'a:0'")
+        conn.commit()
+        conn.close()
+        conn = connect(self.path)
+        self.assertEqual(self._rows(conn)[0][3], "ok")
+        conn.close()

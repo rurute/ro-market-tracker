@@ -288,10 +288,10 @@ def test_renewal_extends_item_lock(self): ...        # items.fetching_until for 
   - `@dataclass AttemptOutcome: fetched: bool; run: RunRecord | None; note: str | None` — `note` は `None`・`"busy"`（別の取得の途中）・`"crowded"`（混み合っています）・`"recent"`（守りにかかった。画面には何も添えない）。
   - `attempt_item(conn, db_path: Path, item_id: int, *, source: str, attempt_time: str | None, now: Callable[[], str], wait_max: float, get, sleep, clock=time.time, slot_kwargs: dict | None = None) -> AttemptOutcome`
     - 手順 0（`source == "screen"` のときだけ）: `guard_allows(last_attempt_at, now())` が False なら札を取らずに `AttemptOutcome(False, None, "recent")`。
-    - 手順 1: `RequestSlot(db_path, holder, **slot_kwargs).acquire(wait_max)`。False なら `("crowded")`（何も書かない）。
+    - 手順 1: `RequestSlot(db_path, holder, **slot_kwargs).acquire(wait_max)`。False なら `("crowded")`（何も書かない）。取れたら、ここから手順 4 までを `try/finally` で囲み、どこで例外が出ても札を必ず返す（送る前なら `release(sent=False)`、送った後なら `release(sent=True)`）。
     - 手順 2: `BEGIN IMMEDIATE` で読み直す。`fetching_holder` があり `fetching_until > clock()` なら `release(sent=False)` して `"busy"`。守りの「今」（`attempt_time` か、無ければ `now()`）で `guard_allows` が False なら `release(sent=False)` して `"recent"`。それ以外は `fetching_holder=holder`・`fetching_until=slot.expires_at()`・`last_attempt_at=<その今>` を書く。
     - 手順 3: `fetch_and_store(conn, item_id, <その今>, source, get, sleep)`。
-    - 想定外の例外（手順 3・4 の中で `FetchError` 以外が起きたとき）: `attempt_item` の中で捕まえる。`fetch_and_store` がまだ記録していなければ `RunRecord(<その今>, item_id, "error", 0, 0, 0, "none", f"unexpected: {e}", source)` を記録し（記録済みなら二重に記録しない）、`items` に `last_attempt_ok=0`・`next_due_at=add_hours(<その今>, 3)` を書き、`log.exception` して、`AttemptOutcome(True, その記録, None)` を返す（例外は外に出さない）。こうすると赤の判定（`last_attempt_ok`）にもそのまま出て、`fetch` でも画面でも同じ扱いになる。
+    - 想定外の例外（手順 3・4 の中で `FetchError` 以外が起きたとき）: `attempt_item` の中で捕まえる。`fetch_and_store` がまだ記録していなければ `RunRecord(<その今>, item_id, "error", 0, 0, 0, "none", f"unexpected: {e}", source)` を記録し、`items` に `last_attempt_ok=0`・`next_due_at=add_hours(<その今>, 3)` を書く。`fetch_and_store` がすでに記録していれば（手順 4 の更新で例外が出た場合）、二重に記録せず、`last_attempt_ok` をその記録の成否に合わせ、`next_due_at=add_hours(<その今>, 3)` だけを書く（記録と `items` の食い違いを作らない）。そのうえで`log.exception` して、`AttemptOutcome(True, その記録, None)` を返す（例外は外に出さない）。こうすると赤の判定（`last_attempt_ok`）にもそのまま出て、`fetch` でも画面でも同じ扱いになる。
     - 手順 4: `items` を更新する（`status` は書かない。途中で外されても `removed` のまま）: `last_attempt_ok`。**成功のときだけ** `last_success_at`、`interval_hours = next_interval_hours(run.inserted, since, <その今>, run.gap)`、`next_due_at = add_hours(<その今>, interval)`、`rate_per_hour` を書く。`since` は `resumed_at` が前回の成功より新しければ `resumed_at`、そうでなければ前回の成功。失敗なら `next_due_at = add_hours(<その今>, 3)`。`fetching_holder`・`fetching_until` を NULL に。最後に `release(sent=True)`（例外でも必ず）。
 
 - [ ] **Step 1: 失敗するテストを書く**（`FixtureGet` は `tests/test_fetch.py` のものを `tests/helpers.py` に移して共用する。時計は差し替え）
@@ -313,7 +313,7 @@ def test_busy_when_lock_held(self): ...              # fetching_holder set with 
 def test_recheck_guard_after_waiting(self): ...      # last_attempt_at written by "another" path before step 2 -> "recent", next_allowed_at unchanged
 def test_remove_during_fetch_keeps_removed(self):    # get() calls remove_item() on a second connection, then returns fixture
     self.assertEqual(get_item(conn, 25865)["status"], "removed")
-def test_unexpected_exception_recorded_once(self): ...  # get raises RuntimeError -> one fetch_runs error row 'unexpected: ...', last_attempt_ok 0, next_due +3h, fetching_holder NULL, slot released, alert True in item_payload later
+def test_unexpected_exception_recorded_once(self): ...  # get raises RuntimeError -> one fetch_runs error row 'unexpected: ...', last_attempt_ok 0, next_due +3h, fetching_holder NULL, slot released, schedule.item_alert(...) on the stored row is True
 def test_guard_holds_across_paths(self):              # spec test: after success and after failure, repeated screen attempts and hourly job attempts within 2h45m make no HTTP call; at exactly 2h45m a screen attempt fetches
 ```
 
@@ -340,8 +340,8 @@ def test_guard_holds_across_paths(self):              # spec test: after success
     2. `pause_stale(conn, run_start)`。
     3. `due_items(conn, run_start)` を順に `attempt_item(source="job", attempt_time=run_start, wait_max=job_wait, ...)`。`fetched` なら `runs` に、そうでなければ `skipped` に入れ、`log.info("item=%d skipped (%s)", id, note)`。
     3b. 想定外の例外は `attempt_item` が記録して `fetched=True` の失敗として返すので、`runs` に入り、次のアイテムへ進む（ユーザーの決定: 今の動きを保つ）。手順 2 より前（DB の読み書きなど）で `attempt_item` 自体が例外を出したときだけ、`run_job` が `log.exception` して `RunRecord(run_start, item_id, "error", 0, 0, 0, "none", f"unexpected: {e}", "job")` を記録し、次へ進む。
-    4. `job_runs` の `card_priced=1` の最新の `started_at` が無いか、`guard_allows(それ, run_start)` なら、`price_pending_cards(conn, run_start, get, sleep, gate=lambda fn, *a: run_with_slot(RequestSlot(...), job_wait, fn, *a))` を呼び、今回の `job_runs` の行を `card_priced=1` にする。
-  - `cli`: `fetch` は `import_config_if_empty`（`ConfigError` は今と同じログを出して 2）→ `run_job` → 終了コード（`runs` に `status != "ok"` があれば 1、なければ 0）。レポートは書かない。`report` サブコマンドは消す（`serve` は Task 9）。
+    4.（この手順全体を `run_job` の中で `try/except Exception` で包み、失敗しても `runs` と終了コードに影響させない。ログは下の cli の項のとおり。`card_counts` に結果を入れ、失敗なら `None`）`job_runs` の `card_priced=1` の最新の `started_at` が無いか、`guard_allows(それ, run_start)` なら、`price_pending_cards(conn, run_start, get, sleep, gate=lambda fn, *a: run_with_slot(RequestSlot(db_path, holder, **(slot_kwargs or {})), job_wait, fn, *a))` を呼び、今回の `job_runs` の行を `card_priced=1` にする。
+  - `cli`: `fetch` は、最初に `now()` を **1 回だけ**呼んで `run_start` とし、それを取り込みと `run_job` の両方に使う（今の `test_cli_card_price_uses_fetch_start_time` は 2 回目以降に別の時刻を返すため）。`import_config_if_empty`（`ConfigError` は今と同じログを出して 2）→ `run_job` → 終了コード（`runs` に `status != "ok"` があれば 1、なければ 0）。レポートは書かない。`report` サブコマンドは消す（`serve` は Task 9）。
   - カードの相場調べ（手順 4）は、今の `cli._price_cards` と同じく `try/except` で包み、失敗しても終了コードに影響させず、`cards: checked=… searches=… lookups=… ok=… not_found=… no_trades=… fetch_failed=… invalid=…` の 1 行をログに出す（引き継ぎ元の spec の決まり）。今の `test_cli_card_lookup_failure_does_not_change_exit` と `test_cli_logs_card_counts` は残して通す。
   - `main(argv, *, _get=None, _sleep=None, _now=None, _slot_kwargs=None)` — `_slot_kwargs` を `run_job` の `slot_kwargs` に渡す（テストで札の間隔と待ちを短くするため。CLI のテストは `_slot_kwargs={"gap": 0, "poll": 0.001}` を渡す）。
   - `fetch` のパーサーから `--out` を消し、今のテストの `--out` も外す。
@@ -544,3 +544,13 @@ def test_no_cors_headers(self): ...
 - [ ] **Step 2: 実機で確かめる**（Review Focus 1）: WSL から `powershell.exe -ExecutionPolicy Bypass -File scripts/open-dashboard.ps1` を実行し、Windows のブラウザでダッシュボードが開くこと。2 回目の実行で、サーバーを二重に起動しないこと。
 - [ ] **Step 3: 全部のテスト** — Run: `python3 -m unittest discover -s tests -v && node --test tests/js/aggregate.test.mjs` / Expected: PASS。
 - [ ] **Step 4: Commit** — `git commit -m "docs: serve, search-based tracking and the hourly task"`
+
+## レビューの記録
+
+このプロジェクトでは、plan のレビューを新しく起動した別の Claude のエージェントで行う（ユーザーの指示）。分類は D・S・H。
+
+- 1 回目（HEAD d060b2b）: CHANGES_REQUESTED。D 10 件（CLI のテストが実 DB と公式に触れるおそれ、取り込みの名前、経過時間 0、失敗時の間隔、札待ちと検索失敗の区別、画面の待ちの差し替え、7 日の境目、spec のテストの抜け、画面の漏れ、`-I`）を直した。S 1 件（想定外のエラーを記録して次へ）はユーザーが採った。
+- 2 回目（HEAD 54a3835）: CHANGES_REQUESTED。D 2 件（想定外のエラーが赤に出ない、sqlite3.Row とタプルの比較）を直した。S 3 件・H 1 件（カードの相場の決まりの維持、CLI テストの札の差し替え、fixture のカード名、helpers の import と `--out`）はユーザーが採った。
+- 3 回目（HEAD 9d8131a）: APPROVE。S 4 件・H 1 件（札を必ず返す、Task 5 のテストが後の関数を使う、記録と items の食い違い、`now()` を 1 回、カードの例外の置き場所と札の設定）は、ユーザーの指示で Claude の案どおり反映し、再レビューは行わずに打ち切った。
+- 残る限界: レビューは plan の文と今のコードの読みに基づき、実装はしていない。各コミットでテストが通るかは推論。WSL の実機と公式の API は確かめていない。
+- ユーザーの承認: 2026-12-13、「採って打ち切りで、タスクごとに別のエージェントで」（実行の方法は Subagent-driven）。

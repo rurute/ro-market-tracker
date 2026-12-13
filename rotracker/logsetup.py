@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import sys
+import threading
 from pathlib import Path
 from typing import Callable
 
@@ -37,6 +38,17 @@ class DailyFileHandler(logging.Handler):
         super().close()
 
 
+class _Formatter(logging.Formatter):
+    """Lines from other libraries' loggers (pywebview, pystray) carry their logger name."""
+
+    def formatMessage(self, record: logging.LogRecord) -> str:
+        line = super().formatMessage(record)
+        if record.name == "rotracker" or record.name.startswith("rotracker."):
+            return line
+        head = f"{record.levelname} "
+        return line.replace(head, f"{head}[{record.name}] ", 1)
+
+
 def setup_logging(log_dir: Path, today: Callable[[], str]) -> None:
     log_dir = Path(log_dir)
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -46,7 +58,7 @@ def setup_logging(log_dir: Path, today: Callable[[], str]) -> None:
         h.close()
     root.setLevel(logging.INFO)
     root.propagate = False
-    fmt = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+    fmt = _Formatter("%(asctime)s %(levelname)s %(message)s")
     fh = DailyFileHandler(log_dir, today)
     fh.setFormatter(fmt)
     root.addHandler(fh)
@@ -54,3 +66,39 @@ def setup_logging(log_dir: Path, today: Callable[[], str]) -> None:
         sh = logging.StreamHandler(sys.stderr)
         sh.setFormatter(fmt)
         root.addHandler(sh)
+
+
+LIBRARY_LOGGERS = ("pywebview", "pystray")
+
+
+def capture_app_logs(names: tuple[str, ...] = LIBRARY_LOGGERS) -> None:
+    """App only: send library loggers and uncaught exceptions to the rotracker log.
+
+    Call after setup_logging and before importing pywebview: pywebview adds its own stderr handler
+    only when its logger has none yet (webview/__init__.py _setup_logger).
+    """
+    log = logging.getLogger("rotracker")
+    for name in names:
+        lg = logging.getLogger(name)
+        for h in list(lg.handlers):
+            lg.removeHandler(h)
+        for h in log.handlers:
+            lg.addHandler(h)
+        lg.setLevel(logging.INFO)
+        lg.propagate = False
+
+    def sys_hook(exc_type, exc, tb):
+        if issubclass(exc_type, KeyboardInterrupt):
+            sys.__excepthook__(exc_type, exc, tb)
+            return
+        log.error("uncaught exception", exc_info=(exc_type, exc, tb))
+
+    def thread_hook(args: threading.ExceptHookArgs) -> None:
+        if args.exc_type is SystemExit:
+            return
+        name = args.thread.name if args.thread is not None else "?"
+        log.error("uncaught exception in thread %s", name,
+                  exc_info=(args.exc_type, args.exc_value, args.exc_traceback))
+
+    sys.excepthook = sys_hook
+    threading.excepthook = thread_hook

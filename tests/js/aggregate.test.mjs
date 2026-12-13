@@ -176,3 +176,16 @@ test("summarize latest uses adjusted price", () => {
   const s = summarize([t("2026-12-13T00:00:00", 100, 0, 1, 0, 0, 70, "ok")], NOW);
   assert.deepEqual(s.latest, { log_date: "2026-12-13T00:00:00", price: 70, adjusted: true });
 });
+
+test("history counts from collection start, not the filtered selection", () => {
+  const sel = daily("2026-12-10", "2026-12-13", () => 100);
+  const s = summarize(sel, NOW, "2026-12-01");
+  assert.equal(s.line7.value, 100);
+  assert.equal(s.line7.missing, null);
+  assert.equal(s.line28.missing, "history");
+  assert.equal(s.line28.historyDays, 13);
+  const r = rollingMedian(sel, 7, ["2026-12-12"], "2026-12-01");
+  assert.equal(r[0].value, 100);
+  const none = summarize([], NOW, "2026-12-01");
+  assert.equal(none.line7.missing, "empty");
+});

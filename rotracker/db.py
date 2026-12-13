@@ -93,7 +93,15 @@ def _migrate(conn: sqlite3.Connection) -> None:
     missing = [c for c in _CARD_COLUMNS if c not in existing]
     if not missing:
         return
-    with conn:
+    # One explicit transaction: sqlite3 would otherwise commit each ALTER on its own, and an
+    # interrupted backfill would leave the columns present but the old rows never classified.
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        existing = {r[1] for r in conn.execute("PRAGMA table_info(trades)")}
+        missing = [c for c in _CARD_COLUMNS if c not in existing]
+        if not missing:  # another process migrated while we waited for the lock
+            conn.rollback()
+            return
         for name in missing:
             conn.execute(f"ALTER TABLE trades ADD COLUMN {name} {_CARD_COLUMNS[name]}")
         rows = conn.execute("SELECT id, card1, card2, card3, card4 FROM trades").fetchall()
@@ -104,6 +112,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.executemany(
             "UPDATE trades SET has_card = ?, has_enchant = ?, card_status = ? WHERE id = ?", updates
         )
+    except BaseException:
+        conn.rollback()
+        raise
+    conn.commit()
 
 
 def insert_trades(conn: sqlite3.Connection, keyed: list[tuple[str, Trade]], first_seen_at: str) -> int:

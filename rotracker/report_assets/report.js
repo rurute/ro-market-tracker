@@ -164,6 +164,7 @@
     Object.values(groups).forEach((g) => filters.append(g.node));
 
     const combos = ROAgg.topCombos(item.trades);
+    const historyStart = item.trades.length ? item.trades[0][I.date].slice(0, 10) : null;
     const comboBox = el("div", { class: "combos" });
     const selectCombo = (c) => {
       if (groups.refine) groups.refine.set([c.refine]);
@@ -206,7 +207,7 @@
           grade: groups.grade ? groups.grade.get() : null,
         };
         const selected = ROAgg.filterTrades(item.trades, opts, data.generated_at);
-        renderSummary(summary, ROAgg.summarize(selected, data.generated_at));
+        renderSummary(summary, ROAgg.summarize(selected, data.generated_at, historyStart));
         const shown = ROAgg.filterTrades(selected, { days: v.days }, data.generated_at);
         const has = shown.length > 0;
         mainBox.hidden = countBox.hidden = !has;
@@ -243,7 +244,7 @@
           .filter((d) => d.data.length);
         const band = ROAgg.rollingBand(selected, 7, dates);
         const lineSets = v.lines.map((n, i) => {
-          const r = ROAgg.rollingMedian(selected, n, dates);
+          const r = ROAgg.rollingMedian(selected, n, dates, historyStart);
           const color = LINE_COLORS[i];
           return {
             type: "line", label: `${n} 日線`, borderColor: color, backgroundColor: color, borderWidth: 2, spanGaps: false,

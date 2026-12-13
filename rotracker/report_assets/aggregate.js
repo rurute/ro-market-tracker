@@ -72,7 +72,9 @@
   }
 
   // Line-eligible prices grouped by day, plus the first day with any of them.
-  function eligibleByDay(trades) {
+  // historyStart: first day of collection for the item (all trades, unfiltered). When given,
+  // "not enough history" is measured from it rather than from the filtered selection.
+  function eligibleByDay(trades, historyStart) {
     const byDay = new Map();
     let first = null;
     for (const t of trades) {
@@ -83,7 +85,7 @@
       byDay.get(day).push(p);
       if (first == null || day < first) first = day;
     }
-    return { byDay, first };
+    return { byDay, first: historyStart || first };
   }
 
   function windowPrices(byDay, date, windowDays) {
@@ -105,8 +107,8 @@
     return { value: median(prices), n: prices.length, missing: null };
   }
 
-  function rollingMedian(trades, windowDays, dates) {
-    const index = eligibleByDay(trades);
+  function rollingMedian(trades, windowDays, dates, historyStart) {
+    const index = eligibleByDay(trades, historyStart);
     return dates.map((date) => {
       const w = windowMedian(index, windowDays, date);
       return { date, value: w.value, n: w.n, faint: w.n < FAINT_BELOW };
@@ -163,9 +165,9 @@
       .slice(0, limit);
   }
 
-  function summarize(trades, generatedIso) {
+  function summarize(trades, generatedIso, historyStart) {
     const base = generatedIso.slice(0, 10);
-    const index = eligibleByDay(trades);
+    const index = eligibleByDay(trades, historyStart);
     const historyDays = index.first == null ? 0 : daysBetween(index.first, base) + 1;
 
     let latest = null;

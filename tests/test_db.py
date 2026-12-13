@@ -173,3 +173,46 @@ class CardColumnsTest(unittest.TestCase):
         conn = connect(self.path)
         self.assertEqual(self._rows(conn)[0][3], "ok")
         conn.close()
+
+
+class MigrationAtomicTest(CardColumnsTest):
+    def test_interrupted_backfill_is_redone(self):
+        from unittest import mock
+        import rotracker.db as db
+
+        self._make_old_db()
+        with mock.patch.object(db, "slot_flags", side_effect=RuntimeError("killed")):
+            with self.assertRaises(RuntimeError):
+                connect(self.path)
+        conn = connect(self.path)
+        self.assertEqual(self._rows(conn), [("a:0", 1, 0, "pending", None, None),
+                                            ("b:0", 0, 1, "none", None, None)])
+        conn.close()
+
+    def test_migration_after_lock_wait_does_not_redo_backfill(self):
+        import sqlite3
+        import rotracker.db as db
+
+        self._make_old_db()
+        old_cols = [tuple(r) for r in sqlite3.connect(self.path).execute("PRAGMA table_info(trades)")]
+        conn = connect(self.path)  # the other process migrates first ...
+        conn.execute("UPDATE trades SET card_status = 'ok' WHERE trade_key = 'a:0'")
+        conn.commit()
+
+        class SawOldSchema:
+            """Connection whose first schema check still shows the old columns."""
+            def __init__(self, real):
+                self.real, self.first = real, True
+
+            def execute(self, sql, *a):
+                if sql.startswith("PRAGMA table_info") and self.first:
+                    self.first = False
+                    return iter(old_cols)
+                return self.real.execute(sql, *a)
+
+            def __getattr__(self, name):
+                return getattr(self.real, name)
+
+        db._migrate(SawOldSchema(conn))  # ... then this one gets the lock
+        self.assertEqual(self._rows(conn)[0][3], "ok")
+        conn.close()

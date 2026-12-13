@@ -10,7 +10,7 @@ from rotracker.schedule import item_alert, item_overdue, job_stale, three_hour_s
 PROBLEM_WINDOW_DAYS = 7
 
 
-def item_payload(conn: sqlite3.Connection, item_id: int, now: str) -> dict:
+def item_payload(conn: sqlite3.Connection, item_id: int, now: str, fetch_mode: str | None = None) -> dict:
     row = get_item(conn, item_id)
     if row is None:
         raise ItemNotFound(item_id)
@@ -50,8 +50,8 @@ def item_payload(conn: sqlite3.Connection, item_id: int, now: str) -> dict:
             problems.append({"at": r["run_started_at"], "kind": "error", "detail": r["error"] or ""})
         else:
             problems.append({"at": r["run_started_at"], "kind": r["gap"], "detail": f"received {r['received']}"})
-    overdue = item_overdue(
-        row["last_success_at"], row["interval_hours"], row["added_at"], row["resumed_at"], now)
+    overdue = (fetch_mode != "manual" and item_overdue(
+        row["last_success_at"], row["interval_hours"], row["added_at"], row["resumed_at"], now))
     alert = item_alert(
         row["status"], row["last_attempt_ok"], row["last_attempt_at"], row["resumed_at"], overdue)
     return {
@@ -75,14 +75,15 @@ def _job_last_run_at(conn: sqlite3.Connection) -> str | None:
     return conn.execute("SELECT MAX(run_started_at) FROM fetch_runs WHERE source = 'job'").fetchone()[0]
 
 
-def build_dashboard(conn: sqlite3.Connection, now: str) -> dict:
+def build_dashboard(conn: sqlite3.Connection, now: str, fetch_mode: str | None = None) -> dict:
     job_last = _job_last_run_at(conn)
     starts = [r[0] for r in conn.execute(
         "SELECT started_at FROM job_runs ORDER BY started_at DESC, id DESC LIMIT 3")]
     return {
         "generated_at": now,
         "job_last_run_at": job_last,
-        "job_stale": job_stale(job_last, now),
-        "schedule_hint": three_hour_schedule_suspected(starts),
-        "items": [item_payload(conn, r["item_id"], now) for r in list_items(conn)],
+        "fetch_mode": fetch_mode,
+        "job_stale": fetch_mode != "manual" and job_stale(job_last, now),
+        "schedule_hint": fetch_mode in (None, "scheduler") and three_hour_schedule_suspected(starts),
+        "items": [item_payload(conn, r["item_id"], now, fetch_mode) for r in list_items(conn)],
     }

@@ -134,6 +134,36 @@ class DashboardTest(unittest.TestCase):
         self.conn.commit()
         self.assertFalse(self.item(build_dashboard(self.conn, NOW), 3)["alert"])
 
+    def test_manual_suppresses_stale_and_overdue(self):
+        add_item(self.conn, 1, None, "2026-12-01T00:00:00")
+        add_item(self.conn, 3, None, "2026-12-13T11:00:00")
+        self.conn.execute("UPDATE items SET last_success_at='2026-12-13T10:00:00', interval_hours=3, "
+                          "last_attempt_at='2026-12-13T11:00:00', last_attempt_ok=0 WHERE item_id=3")
+        self.conn.execute("INSERT INTO job_runs (started_at) VALUES ('2026-12-01T00:00:00')")
+        self.conn.commit()
+        self.assertTrue(build_dashboard(self.conn, NOW)["job_stale"])
+        d = build_dashboard(self.conn, NOW, fetch_mode="manual")
+        i1, i3 = self.item(d, 1), self.item(d, 3)
+        self.assertFalse(d["job_stale"])
+        self.assertFalse(i1["overdue"])
+        self.assertFalse(i1["alert"])
+        self.assertFalse(i3["overdue"])
+        self.assertTrue(i3["alert"])  # a failed attempt still alerts
+        self.assertFalse(item_payload(self.conn, 1, NOW, fetch_mode="manual")["overdue"])
+        self.assertTrue(item_payload(self.conn, 1, NOW)["overdue"])
+
+    def test_schedule_hint_only_scheduler_or_dev(self):
+        for t in ("2026-12-13T03:00:00", "2026-12-13T06:00:00", "2026-12-13T09:00:00"):
+            self.conn.execute("INSERT INTO job_runs (started_at) VALUES (?)", (t,))
+        self.conn.commit()
+        for mode, expected in ((None, True), ("scheduler", True), ("tray", False), ("manual", False)):
+            with self.subTest(mode=mode):
+                self.assertEqual(build_dashboard(self.conn, NOW, fetch_mode=mode)["schedule_hint"], expected)
+
+    def test_fetch_mode_in_payload(self):
+        self.assertIsNone(build_dashboard(self.conn, NOW)["fetch_mode"])
+        self.assertEqual(build_dashboard(self.conn, NOW, fetch_mode="tray")["fetch_mode"], "tray")
+
     def test_schedule_hint(self):
         for t in ("2026-12-13T03:00:00", "2026-12-13T06:00:00", "2026-12-13T09:00:00"):
             self.conn.execute("INSERT INTO job_runs (started_at) VALUES (?)", (t,))

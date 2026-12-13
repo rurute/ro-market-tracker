@@ -12,7 +12,7 @@ from urllib.parse import quote
 import rotracker
 from rotracker.db import connect
 from rotracker.items import add_item, get_item
-from rotracker.server import make_server
+from rotracker.server import AppHooks, make_server
 from rotracker.slot import RequestSlot
 from tests.helpers import FixtureGet
 
@@ -92,7 +92,98 @@ class ServerTest(unittest.TestCase):
         self.assertTrue(other.acquire(1))
         self.others.append(other)
 
+    def make_hooks(self, mode="tray", result=None):
+        self.calls = []
+        result = result if result is not None else {"ok": True, "error": None, "warnings": []}
+
+        def set_settings(m, a):
+            self.calls.append(("set", m, a))
+            return result
+
+        return AppHooks(
+            fetch_mode=lambda: mode,
+            get_settings=lambda: {"mode": mode, "autostart": False, "data_dir": "D", "warnings": []},
+            set_settings=set_settings,
+            show=lambda: self.calls.append("show"),
+            open_data_dir=lambda: self.calls.append("open_dir"),
+        )
+
+    def restart(self, **kw):
+        self.server.shutdown()
+        self.server.server_close()
+        self.start(**kw)
+
     # --- tests ---
+
+    def test_chart_js_served(self):
+        r, body = self.request("GET", "/assets/chart.umd.min.js")
+        self.assertEqual((r.status, r.getheader("Content-Type")),
+                         (200, "application/javascript; charset=utf-8"))
+        self.assertEqual(body, (Path(rotracker.__file__).parent / "report_assets" / "chart.umd.min.js").read_bytes())
+
+    def test_settings_unavailable_without_hooks(self):
+        self.assertEqual(self.json("GET", "/api/settings", headers=TRACKER),
+                         (200, {"available": False, "version": rotracker.__version__}))
+        self.assertEqual(self.post("/api/settings", {"mode": "tray", "autostart": False})[0], 404)
+        self.assertEqual(self.post("/api/app/show"), (200, {"available": False}))
+        self.assertEqual(self.post("/api/app/open-data-dir"), (200, {"available": False}))
+
+    def test_settings_requires_header(self):
+        self.restart(hooks=self.make_hooks())
+        self.assertEqual(self.json("GET", "/api/settings")[0], 403)
+        for path in ("/api/settings", "/api/app/show", "/api/app/open-data-dir"):
+            self.assertEqual(self.json("POST", path, {"mode": "tray", "autostart": False})[0], 403, path)
+        self.assertEqual(self.calls, [])
+
+    def test_settings_get_with_hooks(self):
+        self.restart(hooks=self.make_hooks())
+        self.assertEqual(self.json("GET", "/api/settings", headers=TRACKER),
+                         (200, {"available": True, "version": rotracker.__version__, "mode": "tray",
+                                "autostart": False, "data_dir": "D", "warnings": []}))
+
+    def test_settings_post_calls_hook(self):
+        self.restart(hooks=self.make_hooks())
+        status, data = self.post("/api/settings", {"mode": "scheduler", "autostart": False})
+        self.assertEqual((status, data), (200, {"ok": True, "error": None, "warnings": []}))
+        self.assertEqual(self.calls, [("set", "scheduler", False)])
+
+    def test_settings_post_bad_mode(self):
+        self.restart(hooks=self.make_hooks())
+        for body in ({"mode": "nope", "autostart": False}, {"mode": "tray", "autostart": "yes"},
+                     {"mode": "tray", "autostart": 1}, {"mode": 1, "autostart": True}, {"mode": "tray"},
+                     {"autostart": True}):
+            self.assertEqual(self.post("/api/settings", body)[0], 400, body)
+        self.assertEqual(self.post("/api/settings", raw=b"[1]")[0], 400)
+        self.assertEqual(self.calls, [])
+
+    def test_settings_post_failure_502(self):
+        failure = {"ok": False, "error": "boom", "warnings": []}
+        self.restart(hooks=self.make_hooks(result=failure))
+        self.assertEqual(self.post("/api/settings", {"mode": "manual", "autostart": True}), (502, failure))
+
+    def test_app_show_and_open_dir_call_hooks(self):
+        self.restart(hooks=self.make_hooks())
+        self.assertEqual(self.post("/api/app/show"), (200, {"available": True}))
+        self.assertEqual(self.post("/api/app/open-data-dir"), (200, {"available": True}))
+        self.assertEqual(self.calls, ["show", "open_dir"])
+
+    def test_dashboard_passes_fetch_mode(self):
+        self.restart(hooks=self.make_hooks(mode="manual"))
+        self.assertEqual(self.json("GET", "/api/dashboard")[1]["fetch_mode"], "manual")
+
+    def test_dashboard_fetch_mode_none_without_hooks(self):
+        self.assertIsNone(self.json("GET", "/api/dashboard")[1]["fetch_mode"])
+
+    def test_item_post_uses_fetch_mode(self):
+        self.restart(hooks=self.make_hooks(mode="manual"))
+        c = self.db_conn()
+        add_item(c, ITEM, None, "2026-12-01T00:00:00")
+        with c:
+            c.execute("UPDATE items SET last_attempt_at = ?", ("2026-12-13T09:15:01",))
+        status, data = self.post(f"/api/items/{ITEM}/open")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.get.calls, [])
+        self.assertFalse(data["item"]["overdue"])
 
     def test_dashboard_and_assets(self):
         status, data = self.json("GET", "/api/dashboard")
@@ -102,7 +193,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((r.status, r.getheader("Content-Type")), (200, "text/html; charset=utf-8"))
         html = body.decode("utf-8")
         for needle in ('id="top"', 'id="status-detail"', 'id="tiles"', 'id="detail"',
-                       "https://cdn.jsdelivr.net/npm/chart.js@4", "/assets/aggregate.js",
+                       "/assets/chart.umd.min.js", "/assets/aggregate.js",
                        "/assets/report.js", "/assets/report.css"):
             self.assertIn(needle, html)
         self.assertNotIn('id="data"', html)

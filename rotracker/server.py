@@ -6,18 +6,21 @@ import logging
 import re
 import time
 from contextlib import closing
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
 from rotracker.acquire import attempt_item
+import rotracker
 from rotracker.api import http_get
 from rotracker.dashboard import build_dashboard, item_payload
 from rotracker.db import connect
 from rotracker.fetch import now_jst
 from rotracker.items import ItemNotFound, ItemRemoved, add_item, open_item, remove_item
 from rotracker.search import Crowded, QueryTooShort, SearchFailed, search_items
+from rotracker.settings import MODES
 
 log = logging.getLogger(__name__)
 
@@ -25,12 +28,24 @@ ASSETS = Path(__file__).parent / "report_assets"
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/assets/report.js": ("report.js", "application/javascript; charset=utf-8"),
+    "/assets/chart.umd.min.js": ("chart.umd.min.js", "application/javascript; charset=utf-8"),
     "/assets/aggregate.js": ("aggregate.js", "application/javascript; charset=utf-8"),
     "/assets/report.css": ("report.css", "text/css; charset=utf-8"),
 }
 MAX_BODY = 4096
 REMOVED_MESSAGE = "このアイテムは外されています。検索から追加してください"
 _ITEM_ACTION = re.compile(r"^/api/items/([1-9][0-9]{0,17})/(open|remove)$")
+
+
+@dataclass
+class AppHooks:
+    """Callbacks the Windows app gives the server; absent when run as plain `serve`."""
+
+    fetch_mode: Callable[[], str]
+    get_settings: Callable[[], dict]
+    set_settings: Callable[[str, bool], dict]
+    show: Callable[[], None]
+    open_data_dir: Callable[[], None]
 
 
 class _HTTPError(Exception):
@@ -43,7 +58,7 @@ class _HTTPError(Exception):
 class TrackerServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, db_path: Path, port: int, *, get, sleep, now, clock, slot_kwargs, screen_wait):
+    def __init__(self, db_path: Path, port: int, *, get, sleep, now, clock, slot_kwargs, screen_wait, hooks=None):
         self.db_path = Path(db_path)
         self.get = get
         self.sleep = sleep
@@ -51,6 +66,7 @@ class TrackerServer(ThreadingHTTPServer):
         self.clock = clock
         self.slot_kwargs = slot_kwargs
         self.screen_wait = screen_wait
+        self.hooks = hooks
         super().__init__(("127.0.0.1", port), _Handler)
         bound = self.server_address[1]
         self.allowed_hosts = {f"localhost:{bound}", f"127.0.0.1:{bound}"}
@@ -113,7 +129,14 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(200, (ASSETS / name).read_bytes(), ctype)
         elif path == "/api/dashboard":
             with self._conn() as conn:
-                self._json(200, build_dashboard(conn, self.server.now()))
+                self._json(200, build_dashboard(conn, self.server.now(), self._fetch_mode()))
+        elif path == "/api/settings":
+            self._require_tracker_header()
+            hooks = self.server.hooks
+            if hooks is None:
+                self._json(200, {"available": False, "version": rotracker.__version__})
+            else:
+                self._json(200, {"available": True, "version": rotracker.__version__, **hooks.get_settings()})
         elif path == "/api/search":
             self._require_tracker_header()
             self._search()
@@ -123,10 +146,21 @@ class _Handler(BaseHTTPRequestHandler):
     def _post(self, path: str) -> None:
         if path == "/api/items":
             self._require_tracker_header()
-            item_id, name = self._add_body()
+            item_id, name = self._add_body(self._json_body())
             with self._conn() as conn:
                 add_item(conn, item_id, name, self.server.now())
                 self._attempt_and_reply(conn, item_id)
+            return
+        if path == "/api/settings":
+            self._require_tracker_header()
+            self._set_settings()
+            return
+        if path in ("/api/app/show", "/api/app/open-data-dir"):
+            self._require_tracker_header()
+            hooks = self.server.hooks
+            if hooks is not None:
+                (hooks.show if path == "/api/app/show" else hooks.open_data_dir)()
+            self._json(200, {"available": hooks is not None})
             return
         m = _ITEM_ACTION.match(path)
         if m is None:
@@ -151,13 +185,30 @@ class _Handler(BaseHTTPRequestHandler):
     def _conn(self):
         return closing(connect(self.server.db_path))
 
+    def _fetch_mode(self) -> str | None:
+        hooks = self.server.hooks
+        return hooks.fetch_mode() if hooks is not None else None
+
+    def _set_settings(self) -> None:
+        body = self._json_body()
+        mode, autostart = body.get("mode"), body.get("autostart")
+        if not isinstance(mode, str) or mode not in MODES:
+            raise _HTTPError(400, "mode is invalid")
+        if type(autostart) is not bool:
+            raise _HTTPError(400, "autostart must be a boolean")
+        hooks = self.server.hooks
+        if hooks is None:
+            raise _HTTPError(404, "not found")
+        result = hooks.set_settings(mode, autostart)
+        self._json(200 if result.get("ok") else 502, result)
+
     def _attempt_and_reply(self, conn, item_id: int) -> None:
         s = self.server
         out = attempt_item(conn, s.db_path, item_id, source="screen", attempt_time=None, now=s.now,
                            wait_max=s.screen_wait, get=s.get, sleep=s.sleep, clock=s.clock,
                            slot_kwargs=s.slot_kwargs)
         note = None if out.note == "recent" else out.note
-        self._json(200, {"item": item_payload(conn, item_id, s.now()), "note": note})
+        self._json(200, {"item": item_payload(conn, item_id, s.now(), self._fetch_mode()), "note": note})
 
     def _search(self) -> None:
         s = self.server
@@ -176,7 +227,7 @@ class _Handler(BaseHTTPRequestHandler):
                 raise _HTTPError(503, "混み合っています。時間をおいて試してください") from None
         self._json(200, result)
 
-    def _add_body(self) -> tuple[int, str | None]:
+    def _json_body(self) -> dict:
         length = self.headers.get("Content-Length")
         if length is None or not (length.isascii() and length.isdigit()):
             raise _HTTPError(400, "Content-Length is required")
@@ -188,6 +239,9 @@ class _Handler(BaseHTTPRequestHandler):
             raise _HTTPError(400, "body must be JSON") from None
         if not isinstance(body, dict):
             raise _HTTPError(400, "body must be a JSON object")
+        return body
+
+    def _add_body(self, body: dict) -> tuple[int, str | None]:
         item_id = body.get("item_id")
         if type(item_id) is not int or not 0 < item_id < 2**63:
             raise _HTTPError(400, "item_id must be a positive integer")
@@ -207,6 +261,7 @@ def make_server(
     clock=time.time,
     slot_kwargs: dict | None = None,
     screen_wait: float = 60.0,
+    hooks: AppHooks | None = None,
 ) -> ThreadingHTTPServer:
     return TrackerServer(db_path, port, get=get, sleep=sleep, now=now, clock=clock,
-                         slot_kwargs=slot_kwargs, screen_wait=screen_wait)
+                         slot_kwargs=slot_kwargs, screen_wait=screen_wait, hooks=hooks)

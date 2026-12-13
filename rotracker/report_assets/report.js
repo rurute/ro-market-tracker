@@ -46,7 +46,7 @@
     addOrResume: "検索から追加するか、停止中のタイルを押して再開してください",
     neverFetched: "まだ取得していません",
     jobStale: "定期実行が止まっていないか確認してください",
-    scheduleHint: "定期実行が 3 時間ごとのままかもしれません。scripts/register-task.ps1 を実行し直してください",
+    scheduleHint: "定期実行が 3 時間ごとのままかもしれません。定期取得の登録を確かめてください",
     scheduleHintApp: "定期実行が 3 時間ごとのままかもしれません。設定で、タスクスケジューラを選び直してください",
     manualOnly: "定期取得: アプリを開いている間だけ",
     settings: "設定",

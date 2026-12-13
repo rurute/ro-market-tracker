@@ -27,7 +27,6 @@
 - 使うのをやめるとき: 設定で「手動だけ」にしてから、窓を閉じる（手動だけでは、窓を閉じるとアプリが終わる）→ 展開したフォルダを消す。データが要らなければ `%LOCALAPPDATA%\ROMarketTracker` も消す
 - 新しい版に入れ替えるとき: 古いフォルダを消して、新しい zip を展開する
 - zip の中には `はじめに.txt` と、同梱したソフトのライセンス文（`LICENSES\`）が入っている
-- `.exe` を開くと、今の WSL 用のタスク `RO market tracker`（WSL を呼ぶもの）は消える（モードが「タスクスケジューラ」なら、`.exe` を呼ぶものに置き換わる）
 
 ## ビルド
 
@@ -41,20 +40,9 @@
 
 Python 3.12 のある Windows なら、手元でも同じスクリプトで作れる（`-PythonExe` を省くと `py -3.12`）: `powershell.exe -ExecutionPolicy Bypass -File scripts/build-windows.ps1`。その場合、試すのはリポジトリの `dist\` の zip を「すべて展開」したもの。`%TEMP%\rotracker-build` の下の .exe は `%TEMP%` の中にあるので「zip の中から開かれています」の案内が出て起動しない。
 
-## 今の WSL の DB の引き継ぎ
-
-WSL で貯めた DB を Windows アプリへ移す手順（自分用）。
-
-1. WSL のタスクを止める: `schtasks /Change /TN "RO market tracker" /DISABLE`（動いている取得があれば終わるのを待つ）。
-2. WSL の `serve` を止める。アプリを一度開いていたら、トレイの「終了」で終える（`tray` では窓を閉じても終わらない）。
-3. WSL でコピー先のフォルダを作り（`mkdir -p /mnt/c/Users/<名前>/AppData/Local/ROMarketTracker`）、`python3 -c "import sqlite3; s=sqlite3.connect('data/market.db'); d=sqlite3.connect('<コピー先>/market.db'); s.backup(d); d.close(); s.close()"` でコピーする（WAL の中身ごと一つのファイルになる。`sqlite3` コマンドは要らない。コピー先に DB が既にあっても `backup` が正しく上書きするので、手で消さない。消すと残った `-wal` が新しいファイルに当たって壊れることがある）。
-4. アプリを開く。
-
-前の版の DB を開いたときに列を足す今の仕組みがそのまま効く。今の WSL のタスク（`RO market tracker`）は、アプリの初回の起動で、モードが「タスクスケジューラ」なら .exe を呼ぶものに置き換わり、ほかのモードなら消える。
-
 ## 開発（WSL）
 
-以降は WSL での開発用の使い方（`python3 -m rotracker`、`scripts/register-task.ps1`、`scripts/open-dashboard.ps1`）。Windows アプリ（.exe）では、タスクの登録も起動もアプリが自分で行う。
+以降は WSL での開発用の使い方（`python3 -m rotracker`）。ふだん使うのは Windows アプリ（.exe）で、定期取得の登録も起動もアプリが自分で行う。
 
 ### 必要なもの
 
@@ -64,16 +52,7 @@ WSL で貯めた DB を Windows アプリへ移す手順（自分用）。
 
 ### 起動と使い方
 
-WSL のリポジトリ直下から、次のスクリプト（Windows の PowerShell を呼ぶ。`open-dashboard.ps1` は開発用）でサーバーを起動してダッシュボードをブラウザで開く（サーバーがすでに動いていれば、開くだけ）。
-
-```bash
-powershell.exe -ExecutionPolicy Bypass -File scripts/open-dashboard.ps1
-# ポートなどを変える: ... -File scripts/open-dashboard.ps1 -Port 8800
-```
-
-WSL で直接動かすなら、リポジトリ直下で `python3 -m rotracker serve`（`http://127.0.0.1:8765/`、127.0.0.1 だけで待ち受ける。Windows では `localhost` だと IPv6 を先に試して数秒待つことがあるので、127.0.0.1 で開く）。同じポートがすでに使われていると、`serve` はエラーで終わる（スクリプトは先に確かめて、二重に起動しない）。
-
-サーバーを止めるには、スクリプトが開いた最小化済みの wsl ウィンドウを閉じるか、その中で Ctrl-C を押す。
+リポジトリ直下で `python3 -m rotracker serve`（`http://127.0.0.1:8765/`、127.0.0.1 だけで待ち受ける。Windows のブラウザでは `localhost` だと IPv6 を先に試して数秒待つことがあるので、127.0.0.1 で開く）。同じポートがすでに使われていると、`serve` はエラーで終わる。止めるには Ctrl-C。開発用の DB とログは、リポジトリの `data/` と `logs/` にできる（.exe のものとは別）。
 
 - **アイテムの追加**: ヘッダーの検索欄に名前を入れて Enter（2 文字以上）。候補の「＋追加」を押すと追跡が始まり、必要なら取得してから詳細が出る。同じ語句の検索結果は 7 日間は控えから返し、公式には問い合わせない。
 - **追跡をやめる**: タイルの「⋯」から「追跡をやめる」。データは残り、もう一度検索して追加すれば履歴ごと戻る。
@@ -138,25 +117,6 @@ python3 -m rotracker fetch    # 期限の来たアイテムを取得して保存
   - `no_trades`: カードの取引履歴が無い
   - `invalid`: カードの相場が装備の単価以上
 - カードの名前と ID は `card_items` に保存し、二度は検索しない。カードの相場調べは、前回から 2 時間 45 分以上たった `fetch` の回だけ行う。結果はログの `cards:` の行に出る（取得の終了コードには影響しない）
-
-## 定期実行（Windows タスクスケジューラ）
-
-開発用（WSL を呼ぶタスク）。Windows アプリでは、設定で「タスクスケジューラ」を選ぶ。`register-task.ps1` は開発用で、.exe を開くと、ここで登録した WSL のタスクは消える（モードが「タスクスケジューラ」なら .exe のものに置き換わる）。
-
-登録（1 時間ごと。PC が止まっていて実行できなかった回は、起動後にすぐ実行する）:
-
-```bash
-powershell.exe -ExecutionPolicy Bypass -File scripts/register-task.ps1
-# 間隔を変える: ... -File scripts/register-task.ps1 -IntervalHours 2
-```
-
-タスク名は `RO market tracker`。実行のたびにコンソールの窓が一瞬出る。以前の 3 時間ごとの登録が残っていると、ダッシュボードの見出しに「3 時間ごとのままかもしれません」と黄色で出る。そのときは上のコマンドで登録し直す（同じ名前のタスクは置き換わる）。
-
-解除:
-
-```powershell
-Unregister-ScheduledTask -TaskName "RO market tracker" -Confirm:$false
-```
 
 ## 届かないとき
 

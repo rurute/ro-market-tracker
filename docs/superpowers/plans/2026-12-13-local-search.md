@@ -116,7 +116,7 @@ def test_connect_twice_keeps_one_slot_row(self): ...  # count(*) == 1
   - `add_hours(iso: str, hours: float) -> str`
   - `guard_allows(last_attempt_at: str | None, now: str) -> bool` — `None` なら True、`now - last >= GUARD` なら True。
   - `is_due(next_due_at: str | None, run_start: str) -> bool` — `None` なら True、`next_due_at <= run_start + DUE_SLACK` なら True。
-  - `next_interval_hours(inserted: int, since: str | None, attempt_at: str, gap: str) -> float` — `gap != "none"` か `since is None` なら 3。速さ＝`inserted / 経過時間`、0 なら 24。`300 / 速さ` を 3〜24 に収める。
+  - `next_interval_hours(inserted: int, since: str | None, attempt_at: str, gap: str) -> float` — `gap != "none"` か `since is None` か、経過時間（`attempt_at - since`）が 0 以下なら 3。速さ＝`inserted / 経過時間`、0 なら 24。`300 / 速さ` を 3〜24 に収める。
   - `should_pause(last_viewed_at: str | None, now: str) -> bool` — `now - last_viewed_at >= PAUSE_AFTER`（`None` は False）。
   - `item_overdue(last_success_at, interval_hours, added_at, resumed_at, now) -> bool` — 成功が無ければ `max(added_at, resumed_at) + 6h`、あれば `max(last_success_at, resumed_at) + (interval_hours or 3) + 6h` を過ぎたら True。
   - `item_alert(status, last_attempt_ok, last_attempt_at, resumed_at, overdue) -> bool` — `status == "active"` かつ（`overdue` または（`last_attempt_ok == 0` かつ（`resumed_at is None` または `last_attempt_at >= resumed_at`）））。
@@ -141,6 +141,7 @@ def test_next_interval(self):
     self.assertEqual(next_interval_hours(0, "2026-12-12T12:00:00", T, "none"), 24)
     self.assertEqual(next_interval_hours(5, "2026-12-12T12:00:00", T, "possible_gap"), 3)
     self.assertEqual(next_interval_hours(5, None, T, "none"), 3)
+    self.assertEqual(next_interval_hours(5, T, T, "none"), 3)   # resumed in the same second
 def test_should_pause_at_60_days(self):
     self.assertTrue(should_pause("2026-10-14T12:00:00", T))
     self.assertFalse(should_pause("2026-10-14T12:00:01", T))
@@ -185,7 +186,7 @@ def test_three_hour_schedule(self):
 - Produces:
   - `class ItemNotFound(Exception)`、`class ItemRemoved(Exception)`
   - `get_item(conn, item_id: int) -> sqlite3.Row | None`
-  - `import_config_if_empty(conn, config_path: Path, now: str) -> int` — `items` が空で `config_path` があれば、設定の順に `added_at` を `now` から 1 秒ずつずらして入れ（順を保つため）、`status='active'`、`last_viewed_at=now`、`interval_hours=3`、`next_due_at=now`、`name=memo`。`last_attempt_at`・`last_attempt_ok` は `fetch_runs` のそのアイテムの最後の記録（`ok` なら 1）、`last_success_at` は最後の `ok` の記録。入れた件数を返す。`items` が空でない、またはファイルが無ければ 0。壊れていれば `ConfigError` をそのまま投げる。
+  - `import_config_if_empty(conn, config_path: Path, now: str) -> int` — `items` が空で `config_path` があれば、設定の順に `added_at` を `now` から 1 秒ずつずらして入れ（順を保つため）、`status='active'`、`last_viewed_at=now`、`interval_hours=3`、`next_due_at=now`、`name=NULL`（memo は自分用のメモなので名前に使わない。名前は取引の `item_name` から出る）。`last_attempt_at`・`last_attempt_ok` は `fetch_runs` のそのアイテムの最後の記録（`ok` なら 1）、`last_success_at` は最後の `ok` の記録。入れた件数を返す。`items` が空でない、またはファイルが無ければ 0。壊れていれば `ConfigError` をそのまま投げる。
   - `add_item(conn, item_id: int, name: str | None, now: str) -> str` — 前の状態（`"new"`・`"active"`・`"paused"`・`"removed"`）を返す。どの場合も `last_viewed_at=now`。`new`: 入れる（`added_at=now`）。`removed`: `active`、`added_at=now`、`resumed_at=now`、`removed_at=NULL`。`paused`: `active`、`resumed_at=now`、`paused_at=NULL`。`active`: 状態と `added_at` は変えない。`name` が与えられれば更新。
   - `open_item(conn, item_id: int, now: str) -> str` — 前の状態を返す。無ければ `ItemNotFound`、`removed` なら `ItemRemoved`（何も変えない）。`paused` なら `active`・`resumed_at=now`・`paused_at=NULL`。`last_viewed_at=now`。
   - `remove_item(conn, item_id: int, now: str) -> None` — 無ければ `ItemNotFound`。`removed` なら何もしない。それ以外は `status='removed'`・`removed_at=now`。
@@ -243,7 +244,8 @@ def test_due_items(self): ...                    # next_due_at None and <= start
     - `release(self, sent: bool) -> None` — 延長のスレッドを止め、`holder` が自分なら `holder=NULL`・`expires_at=NULL` にし、`sent` が True のときだけ `next_allowed_at=clock()+gap`。
     - 延長: `renew_every` 秒ごとに、自分の接続で `request_slot.expires_at` と `items.fetching_until`（`fetching_holder=self.holder` の行）を `clock()+lease` にする。
     - `expires_at(self) -> float` — 印に入れる期限（今の札の期限）を返す。
-  - `run_with_slot(slot: RequestSlot, wait_max: float, fn: Callable[..., T], *args) -> T` — 取れなければ `FetchError("request slot busy")`。取れたら `fn(*args)` を呼び、成否にかかわらず `release(sent=True)`。カードの関門と検索で使う。
+  - `class SlotBusy(FetchError)` — 札を待ちきれなかったことを表す（`FetchError` の子なので、カードでは今と同じく `fetch_failed` になる）。
+  - `run_with_slot(slot: RequestSlot, wait_max: float, fn: Callable[..., T], *args) -> T` — 取れなければ `SlotBusy`。取れたら `fn(*args)` を呼び、成否にかかわらず `release(sent=True)`。カードの関門と検索で使う。
   - 札の持ち主の名前は `f"{os.getpid()}-{threading.get_ident()}-{uuid4().hex[:6]}"`（Task 5 以降で作る側が渡す）。
 
 - [ ] **Step 1: 失敗するテストを書く**（実時間を使い、`lease=0.3`・`renew_every=0.1`・`gap=0.05`・`poll=0.01` で速くする）
@@ -289,7 +291,7 @@ def test_renewal_extends_item_lock(self): ...        # items.fetching_until for 
     - 手順 1: `RequestSlot(db_path, holder, **slot_kwargs).acquire(wait_max)`。False なら `("crowded")`（何も書かない）。
     - 手順 2: `BEGIN IMMEDIATE` で読み直す。`fetching_holder` があり `fetching_until > clock()` なら `release(sent=False)` して `"busy"`。守りの「今」（`attempt_time` か、無ければ `now()`）で `guard_allows` が False なら `release(sent=False)` して `"recent"`。それ以外は `fetching_holder=holder`・`fetching_until=slot.expires_at()`・`last_attempt_at=<その今>` を書く。
     - 手順 3: `fetch_and_store(conn, item_id, <その今>, source, get, sleep)`。
-    - 手順 4: `items` を更新する（`status` は書かない。途中で外されても `removed` のまま）: `last_attempt_ok`、成功なら `last_success_at`、`interval_hours = next_interval_hours(run.inserted, since, <その今>, run.gap)`、`next_due_at = add_hours(<その今>, interval)`、`rate_per_hour`。`since` は `resumed_at` が前回の成功より新しければ `resumed_at`、そうでなければ前回の成功。失敗なら `next_due_at = add_hours(<その今>, 3)`。`fetching_holder`・`fetching_until` を NULL に。最後に `release(sent=True)`（例外でも必ず）。
+    - 手順 4: `items` を更新する（`status` は書かない。途中で外されても `removed` のまま）: `last_attempt_ok`。**成功のときだけ** `last_success_at`、`interval_hours = next_interval_hours(run.inserted, since, <その今>, run.gap)`、`next_due_at = add_hours(<その今>, interval)`、`rate_per_hour` を書く。`since` は `resumed_at` が前回の成功より新しければ `resumed_at`、そうでなければ前回の成功。失敗なら `next_due_at = add_hours(<その今>, 3)`。`fetching_holder`・`fetching_until` を NULL に。最後に `release(sent=True)`（例外でも必ず）。
 
 - [ ] **Step 1: 失敗するテストを書く**（`FixtureGet` は `tests/test_fetch.py` のものを `tests/helpers.py` に移して共用する。時計は差し替え）
 
@@ -302,7 +304,7 @@ def test_job_uses_given_attempt_time(self):
     self.assertEqual(conn.execute("SELECT run_started_at, source FROM fetch_runs").fetchone(), ("2026-12-13T12:00:00", "job"))
 def test_screen_records_send_time_and_source(self): ...
 def test_success_sets_interval_and_due(self): ...    # first success -> 3h; second with 100 new over 3h -> 9h
-def test_failure_sets_due_3h_later(self): ...
+def test_failure_sets_due_3h_later_and_keeps_interval(self): ...  # interval_hours and last_success_at unchanged after a failure
 def test_gap_sets_3h(self): ...
 def test_rate_measured_from_resumed_at(self): ...    # old success 60 days ago, resumed 3h ago, 100 new -> 9h, not 24h
 def test_slot_timeout_is_not_an_attempt(self):       # another holder keeps the slot; wait_max 0.05 -> "crowded", last_attempt_at unchanged, fetching_holder NULL
@@ -325,18 +327,18 @@ def test_guard_holds_across_paths(self):              # spec test: after success
 
 **Files:**
 - Modify: `rotracker/fetch.py`（`run_fetch` を `run_job` に置き換え）、`rotracker/cards.py`、`rotracker/cli.py`、`scripts/register-task.ps1`
-- Test: `tests/test_fetch.py`、`tests/test_cards.py`
+- Test: `tests/test_fetch.py`、`tests/test_cards.py`、`tests/test_config.py`
 
 **Interfaces:**
 - Consumes: `items.import_config_if_empty`・`pause_stale`・`due_items`、`acquire.attempt_item`、`slot.run_with_slot`・`RequestSlot`
 - Produces:
   - `cards.price_pending_cards(conn, now, get=http_get, sleep=time.sleep, interval=2.0, gate=None)` — `gate` が与えられたら、各問い合わせを `sleep(interval); fn(*args)` の代わりに `gate(fn, *args)` で行う（`None` なら今のまま）。関門が `FetchError` を投げたら、今と同じく `fetch_failed` になる。
   - `@dataclass JobResult: runs: list[RunRecord]; skipped: list[int]; paused: list[int]; card_counts: dict | None`
-  - `fetch.run_job(conn, db_path: Path, run_start: str, *, get, sleep, now, clock=time.time, slot_kwargs=None) -> JobResult`
+  - `fetch.run_job(conn, db_path: Path, run_start: str, *, get, sleep, now, clock=time.time, slot_kwargs=None, job_wait: float = 300.0) -> JobResult`
     1. `job_runs` に `started_at=run_start` を入れる。
     2. `pause_stale(conn, run_start)`。
-    3. `due_items(conn, run_start)` を順に `attempt_item(source="job", attempt_time=run_start, wait_max=300, ...)`。`fetched` なら `runs` に、そうでなければ `skipped` に入れ、`log.info("item=%d skipped (%s)", id, note)`。
-    4. `job_runs` の `card_priced=1` の最新の `started_at` が無いか、`guard_allows(それ, run_start)` なら、`price_pending_cards(conn, run_start, get, sleep, gate=lambda fn, *a: run_with_slot(RequestSlot(...), 300, fn, *a))` を呼び、今回の `job_runs` の行を `card_priced=1` にする。
+    3. `due_items(conn, run_start)` を順に `attempt_item(source="job", attempt_time=run_start, wait_max=job_wait, ...)`。`fetched` なら `runs` に、そうでなければ `skipped` に入れ、`log.info("item=%d skipped (%s)", id, note)`。
+    4. `job_runs` の `card_priced=1` の最新の `started_at` が無いか、`guard_allows(それ, run_start)` なら、`price_pending_cards(conn, run_start, get, sleep, gate=lambda fn, *a: run_with_slot(RequestSlot(...), job_wait, fn, *a))` を呼び、今回の `job_runs` の行を `card_priced=1` にする。
   - `cli`: `fetch` は `import_config_if_empty`（`ConfigError` は今と同じログを出して 2）→ `run_job` → 終了コード（`runs` に `status != "ok"` があれば 1、なければ 0）。レポートは書かない。`report` サブコマンドは消す（`serve` は Task 9）。
   - `register-task.ps1` の `$IntervalHours` の既定を 1 にし、説明文を「every hour」に。
 
@@ -345,6 +347,8 @@ def test_guard_holds_across_paths(self):              # spec test: after success
 ```python
 def test_only_due_items_fetched_with_15_min_slack(self): ...  # next_due 12:15 fetched at run 12:00; 12:16 not
 def test_skipped_items_do_not_change_exit_code(self):          # one item locked by another holder -> skipped, others ok -> main() == 0
+def test_slot_wait_timeout_skips_item(self): ...               # slot held elsewhere, job_wait=0.1 -> item in skipped, last_attempt_at unchanged
+def test_default_job_wait_is_300(self): ...                    # inspect.signature(run_job).parameters['job_wait'].default == 300
 def test_run_started_at_is_job_start_for_all_items(self): ...
 def test_pause_before_fetch(self): ...                        # last_viewed 60 days ago -> paused, not fetched
 def test_job_runs_recorded_even_when_nothing_due(self): ...
@@ -355,7 +359,8 @@ def test_cli_import_and_exit_codes(self): ...                 # broken config wi
 def test_cli_has_no_report_command(self): ...
 ```
 
-- [ ] **Step 2: 失敗を確かめる** — Run: `python3 -m unittest tests.test_fetch tests.test_cards -v` / Expected: FAIL。
+- [ ] **Step 1b: `tests/test_config.py` の CLI のテストを直す** — `test_cli_config_error_logged`・`test_cli_config_error_exit_2` に `--db <一時ディレクトリ>/market.db` を渡し、`_get` に呼ばれたら失敗する関数を渡す（新しい `fetch` は DB を開いてから取り込むので、渡さないと実際の `data/market.db` を書き換え、`items` が埋まっていれば公式に接続してしまう）。
+- [ ] **Step 2: 失敗を確かめる** — Run: `python3 -m unittest tests.test_fetch tests.test_cards tests.test_config -v` / Expected: 新しいテストが FAIL。
 - [ ] **Step 3: `run_job`・`gate`・`cli` の `fetch` を実装し、`report` を消す。`register-task.ps1` を直す**
 - [ ] **Step 4: 通ることを確かめる** — Run: `python3 -m unittest discover -s tests -v` / Expected: PASS（`tests/test_report.py` の CLI のテスト 3 件は、ここで消す。`build_report_data`・`render`・`write` のテストは Task 8 まで残す）。
 - [ ] **Step 5: Commit** — `git commit -m "feat: hourly job fetches only due items; cards priced every ~3h through the slot"`
@@ -375,8 +380,8 @@ def test_cli_has_no_report_command(self): ...
   - `normalize_query(q: str) -> str` — `unicodedata.normalize("NFKC", q).strip()`
   - `search_items(conn, db_path: Path, q: str, *, now: str, get, sleep, slot_kwargs=None, wait_max: float = 60) -> dict` — 戻り値 `{"candidates": [{"item_id": int, "name": str, "status": "active"|"paused"|"none"}], "cached": bool}`。
     - 正規化して 2 文字未満なら `QueryTooShort`。
-    - `search_cache` に `searched_at` から 7 日以内の行があれば、それを使い `cached=True`。
-    - 無ければ `run_with_slot(..., fetch_json_list, SEARCH_URL.format(name=quote(q, safe="")), get, sleep)`。札が取れなければ `Crowded`、`FetchError` なら `SearchFailed`（控えない）。結果は `make_flag == "0"`（文字列と数の両方を許す）の行だけにし、`item_id` で重複を除き、`(item_id, item_name)` の配列を JSON で控える。
+    - `search_cache` の行が `now - searched_at < SEARCH_TTL`（7 日未満）なら、それを使い `cached=True`。ちょうど 7 日なら問い合わせ直す。
+    - 無ければ `run_with_slot(..., fetch_json_list, SEARCH_URL.format(name=quote(q, safe="")), get, sleep)`。`SlotBusy` なら `Crowded`、それ以外の `FetchError` なら `SearchFailed`（どちらも控えない。`SlotBusy` を先に捕まえる）。結果は `make_flag == "0"`（文字列と数の両方を許す）の行だけにし、`item_id` で重複を除き、`(item_id, item_name)` の配列を JSON で控える。
     - `status` は控えに入れず、返すときに `items` から付ける（`removed` と未登録は `"none"`）。
 
 - [ ] **Step 1: 失敗するテストを書く**
@@ -384,7 +389,7 @@ def test_cli_has_no_report_command(self): ...
 ```python
 def test_too_short(self): self.assertRaises(QueryTooShort, search_items, conn, db, " ア ", ...)
 def test_filters_make_flag_and_dedupes(self): ...  # rows with make_flag "1" dropped, duplicate item_id once
-def test_cached_within_7_days_no_http(self): ...   # second call 6 days later -> cached True, get not called; 7 days later -> calls again
+def test_cached_within_7_days_no_http(self): ...   # 6 days 23:59:59 later -> cached True, get not called; exactly 7 days later -> calls again
 def test_nfkc_shares_cache(self):                  # Review Focus 2: "ｽｶｲ" and "スカイ" and "　スカイ " hit the same cache row
 def test_url_encodes_symbols(self):                # Review Focus 2: "A&B%?" -> URL contains "A%26B%25%3F"
 def test_none_means_empty(self):                   # Review Focus 3: b'"none"' -> candidates [], cached afterwards
@@ -444,7 +449,7 @@ def test_schedule_hint(self): ...
 **Interfaces:**
 - Consumes: `dashboard.build_dashboard`・`item_payload`、`items.add_item`・`open_item`・`remove_item`・`import_config_if_empty`、`acquire.attempt_item`、`search.search_items` と例外
 - Produces:
-  - `make_server(db_path: Path, port: int, *, get=http_get, sleep=time.sleep, now=now_jst, clock=time.time, slot_kwargs=None) -> ThreadingHTTPServer` — `("127.0.0.1", port)` で待ち受ける。要求ごとに `db.connect(db_path)` を開いて閉じる。
+  - `make_server(db_path: Path, port: int, *, get=http_get, sleep=time.sleep, now=now_jst, clock=time.time, slot_kwargs=None, screen_wait: float = 60.0) -> ThreadingHTTPServer` — `("127.0.0.1", port)` で待ち受ける。`screen_wait` は画面からの札の待ち（`attempt_item` と `search_items` の `wait_max`）で、`server.screen_wait` として読めるようにする。要求ごとに `db.connect(db_path)` を開いて閉じる。
   - ルート:
     | メソッドとパス | 応答 |
     |---|---|
@@ -452,7 +457,7 @@ def test_schedule_hint(self): ...
     | `GET /assets/{report.js,aggregate.js,report.css}` | そのファイル（他の名前は 404） |
     | `GET /api/dashboard` | `build_dashboard(conn, now())` |
     | `GET /api/search?q=` | `200 {"candidates", "cached"}`／`400 {"error"}`（短い）／`502`（失敗）／`503`（混み合い） |
-    | `POST /api/items` 本文 `{"item_id": int, "name": str}` | `add_item` → `attempt_item(source="screen", attempt_time=None, wait_max=60)` → `200 {"item": item_payload, "note": None|"busy"|"crowded"}`（`"recent"` は `None` にする）。本文が不正なら 400 |
+    | `POST /api/items` 本文 `{"item_id": int, "name": str}` | `add_item` → `attempt_item(source="screen", attempt_time=None, wait_max=screen_wait)` → `200 {"item": item_payload, "note": None|"busy"|"crowded"}`（`"recent"` は `None` にする）。本文が不正なら 400 |
     | `POST /api/items/{id}/open` | `open_item` → 同上。`ItemNotFound` は 404、`ItemRemoved` は 409 `{"error": "このアイテムは外されています。検索から追加してください"}` |
     | `POST /api/items/{id}/remove` | `remove_item` → `200 {}`。`ItemNotFound` は 404 |
   - すべての要求で `Host` が `localhost:{port}` か `127.0.0.1:{port}` でなければ 403。`POST` と `/api/search` は `X-RO-Tracker: 1` が無ければ 403。CORS のヘッダーは返さない。JSON は `ensure_ascii=False`、`Content-Type: application/json; charset=utf-8`。
@@ -470,7 +475,9 @@ def test_open_unknown_404_removed_409_no_fetch(self): ...  # FixtureGet.calls un
 def test_remove_twice_ok(self): ...
 def test_add_active_or_paused_keeps_order(self): ...
 def test_open_recent_returns_without_fetch(self): ...      # within 2h45m -> no HTTP, note None
-def test_open_crowded(self): ...                           # slot held by another holder, slot_kwargs wait small -> note "crowded"
+def test_open_crowded(self): ...                           # slot held by another holder, screen_wait=0.1 -> note "crowded", last_attempt_at unchanged
+def test_default_screen_wait_is_60(self): ...              # make_server(...).screen_wait == 60
+def test_remove_then_readd_within_guard_no_fetch(self): ...  # add (fetch) -> remove -> add again: FixtureGet.calls grows only once; after now advances 2h45m, add fetches
 def test_search_codes(self): ...                           # 400 / 200 / 502 / 503
 def test_no_cors_headers(self): ...
 ```
@@ -496,18 +503,22 @@ def test_no_cors_headers(self): ...
   - 見出し: `job_last_run_at` が null なら「まだ取得していません」。`job_stale` なら赤で「定期実行が止まっていないか確認してください」。`schedule_hint` なら黄で spec の文言。「最終更新」には `job_last_run_at`。
   - 検索欄（見方の切り替えの右）: Enter かボタンで `GET /api/search`。ドロップダウンに候補と、状態の札（「追跡中」「停止中」「＋追加」）、`cached` なら注記。400・502・503 と 0 件の文言は Global Constraints のとおり。候補を押したとき: 追跡中 → `select(id)` と `openItem(id)`、停止中 → `openItem(id)`、＋追加 → `POST /api/items` でタイルを足して選ぶ。
   - タイル: `status === "paused"` は `.tile.paused`（薄く・点線）で「停止中（M/D から）・開くと再開」。右上に「⋯」ボタン → メニュー「追跡をやめる」→ `confirm()` に spec の文言 → `POST .../remove` → そのタイルを消し、選んでいれば選び直す。
+  - 追加（`POST /api/items`）の間も、詳細の見出しに「更新中…」を出し、応答の `note` は `openItem` と同じく出す。
+  - 「取得の状態」の表（`renderStatusDetail`）: 「N 時間更新なし」（`STALE_HOURS`）をやめ、`item.overdue` なら「（期限を過ぎても更新なし）」、`last_status === "error"` なら「（直近は失敗）」を注記し、`item.alert` のときに赤にする。停止中のアイテムは「停止中」と書く。
   - `openItem(id)`（人が押したときだけ呼ぶ）: 詳細の見出しに「更新中…」を出して `POST .../open`。応答の `item` でその `model` を作り直して描き直す。`note` が `busy`・`crowded` なら見出しにその文言。409 なら spec の文言を出してタイルを消す。
   - 自動の選択（読み込み時）: `#item-<ID>` が追跡中・停止中のどちらかならそれ（停止中なら詳細の見出しに「停止中・タイルを押すと再開」）。そうでなければ最初の追跡中。追跡中が無ければ何も選ばず、0 件なら「検索から追加してください」、停止中だけなら「検索から追加するか、停止中のタイルを押して再開してください」。**読み込み時は `openItem` を呼ばない**。
-  - `tests/browser/serve_fixture.py`: 一時ディレクトリに DB を作り、fixture の 2 アイテムを入れて `items` に登録（1 つは `paused`）し、`FixtureGet` と同じ偽の HTTP（検索はどの語句にも `tests/fixtures/search_name_tris_card.json` を返す）で `make_server` を立てる。`python3 -I tests/browser/serve_fixture.py --port 8799` で起動。
+  - `tests/browser/serve_fixture.py`: 先頭でリポジトリの根を `sys.path` に足す。一時ディレクトリに DB を作り、fixture の 25865・470469 と、カードの 300585（`FixtureGet.card_trades`）の 3 アイテムを入れて `items` に登録する（300585 は `paused`）。`--all-paused` を付けると 3 つとも `paused` にする。`FixtureGet` と同じ偽の HTTP（検索はどの語句にも `tests/fixtures/search_name_tris_card.json` を返す）で `make_server` を立てる。`python3 tests/browser/serve_fixture.py --port 8799` で起動（自分のリポジトリのコードなので `-I` は付けない。付けると `rotracker` を import できない）。
 
 - [ ] **Step 1: 画面を実装する**（計算は `ROAgg` のまま。見た目はモックアップに合わせる）
 - [ ] **Step 2: JS のテストが通ることを確かめる** — Run: `node --test tests/js/aggregate.test.mjs` / Expected: PASS。
 - [ ] **Step 3: ブラウザで確かめる**（playwright-cli、1280×800、`serve_fixture.py` に対して）。それぞれスクリーンショットを撮って見る:
-  1. 見出しの行（検索欄を含む）とタイル 2 枚が、最初の画面に収まる。
+  1. 見出しの行（検索欄を含む）とタイル 3 枚が、最初の画面に収まる。
   2. 「トリス」の検索で、ドロップダウンに候補と状態の札が出る。2 文字未満で案内が出る。
   3. 「⋯」→「追跡をやめる」→ 確認 → タイルが消える。
   4. 停止中のタイルが薄い点線で出て、押すと「更新中…」の後に通常のタイルに戻る。
   5. ページを読み込んだだけでは `/open` への要求が無い（playwright の network の記録で確かめる）。
+  6. `--all-paused` で立てると何も選ばれず、「検索から追加するか、停止中のタイルを押して再開してください」と出る。
+  7. 追加の後に「更新中…」が出て、終わると詳細が描かれる。
 - [ ] **Step 4: Commit** — `git commit -m "feat: dashboard reads the API; search, stop tracking, paused tiles"`
 
 ---

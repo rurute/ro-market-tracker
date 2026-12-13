@@ -279,7 +279,7 @@ def test_renewal_extends_item_lock(self): ...        # items.fetching_until for 
 **Files:**
 - Create: `rotracker/acquire.py`
 - Modify: `rotracker/fetch.py`（`fetch_item` を `fetch_and_store` に置き換え）
-- Test: `tests/test_acquire.py`、`tests/helpers.py`（新規。`tests/test_fetch.py` の `FixtureGet`・`fixture_rows`・`seed_trade` を移す）
+- Test: `tests/test_acquire.py`、`tests/helpers.py`（新規。`tests/test_fetch.py` の `FixtureGet`・`fixture_rows`・`seed_trade` を移し、`tests/test_fetch.py` と `tests/test_report.py` はここから import するように直す）
 
 **Interfaces:**
 - Consumes: `RequestSlot`、`schedule.guard_allows`・`next_interval_hours`・`add_hours`、`RunRecord(source)`
@@ -342,6 +342,9 @@ def test_guard_holds_across_paths(self):              # spec test: after success
     3b. 想定外の例外は `attempt_item` が記録して `fetched=True` の失敗として返すので、`runs` に入り、次のアイテムへ進む（ユーザーの決定: 今の動きを保つ）。手順 2 より前（DB の読み書きなど）で `attempt_item` 自体が例外を出したときだけ、`run_job` が `log.exception` して `RunRecord(run_start, item_id, "error", 0, 0, 0, "none", f"unexpected: {e}", "job")` を記録し、次へ進む。
     4. `job_runs` の `card_priced=1` の最新の `started_at` が無いか、`guard_allows(それ, run_start)` なら、`price_pending_cards(conn, run_start, get, sleep, gate=lambda fn, *a: run_with_slot(RequestSlot(...), job_wait, fn, *a))` を呼び、今回の `job_runs` の行を `card_priced=1` にする。
   - `cli`: `fetch` は `import_config_if_empty`（`ConfigError` は今と同じログを出して 2）→ `run_job` → 終了コード（`runs` に `status != "ok"` があれば 1、なければ 0）。レポートは書かない。`report` サブコマンドは消す（`serve` は Task 9）。
+  - カードの相場調べ（手順 4）は、今の `cli._price_cards` と同じく `try/except` で包み、失敗しても終了コードに影響させず、`cards: checked=… searches=… lookups=… ok=… not_found=… no_trades=… fetch_failed=… invalid=…` の 1 行をログに出す（引き継ぎ元の spec の決まり）。今の `test_cli_card_lookup_failure_does_not_change_exit` と `test_cli_logs_card_counts` は残して通す。
+  - `main(argv, *, _get=None, _sleep=None, _now=None, _slot_kwargs=None)` — `_slot_kwargs` を `run_job` の `slot_kwargs` に渡す（テストで札の間隔と待ちを短くするため。CLI のテストは `_slot_kwargs={"gap": 0, "poll": 0.001}` を渡す）。
+  - `fetch` のパーサーから `--out` を消し、今のテストの `--out` も外す。
   - `register-task.ps1` の `$IntervalHours` の既定を 1 にし、説明文を「every hour」に。
 
 - [ ] **Step 1: 失敗するテストを書く**（今の `run_fetch` のテストは `run_job` に書き換える。取りこぼし・不正な行・ネットワーク断・HTML の応答のテストは中身を保つ）
@@ -510,7 +513,7 @@ def test_no_cors_headers(self): ...
   - 「取得の状態」の表（`renderStatusDetail`）: 「N 時間更新なし」（`STALE_HOURS`）をやめ、`item.overdue` なら「（期限を過ぎても更新なし）」、`last_status === "error"` なら「（直近は失敗）」を注記し、`item.alert` のときに赤にする。停止中のアイテムは「停止中」と書く。
   - `openItem(id)`（人が押したときだけ呼ぶ）: 詳細の見出しに「更新中…」を出して `POST .../open`。応答の `item` でその `model` を作り直して描き直す。`note` が `busy`・`crowded` なら見出しにその文言。409 なら spec の文言を出してタイルを消す。
   - 自動の選択（読み込み時）: `#item-<ID>` が追跡中・停止中のどちらかならそれ（停止中なら詳細の見出しに「停止中・タイルを押すと再開」）。そうでなければ最初の追跡中。追跡中が無ければ何も選ばず、0 件なら「検索から追加してください」、停止中だけなら「検索から追加するか、停止中のタイルを押して再開してください」。**読み込み時は `openItem` を呼ばない**。
-  - `tests/browser/serve_fixture.py`: 先頭でリポジトリの根を `sys.path` に足す。一時ディレクトリに DB を作り、fixture の 25865・470469 と、カードの 300585（`FixtureGet.card_trades`）の 3 アイテムを入れて `items` に登録する（300585 は `paused`）。`--all-paused` を付けると 3 つとも `paused` にする。`FixtureGet` と同じ偽の HTTP（検索はどの語句にも `tests/fixtures/search_name_tris_card.json` を返す）で `make_server` を立てる。`python3 tests/browser/serve_fixture.py --port 8799` で起動（自分のリポジトリのコードなので `-I` は付けない。付けると `rotracker` を import できない）。
+  - `tests/browser/serve_fixture.py`: 先頭でリポジトリの根を `sys.path` に足す。一時ディレクトリに DB を作り、fixture の 25865・470469 と、カードの 300585（`FixtureGet.card_trades`）の 3 アイテムを入れて `items` に登録する（300585 は `paused`、`name="トリスカード"`）。`--all-paused` を付けると 3 つとも `paused` にする。`FixtureGet` と同じ偽の HTTP（検索はどの語句にも `tests/fixtures/search_name_tris_card.json` を返す）で `make_server` を立てる。`python3 tests/browser/serve_fixture.py --port 8799` で起動（自分のリポジトリのコードなので `-I` は付けない。付けると `rotracker` を import できない）。
 
 - [ ] **Step 1: 画面を実装する**（計算は `ROAgg` のまま。見た目はモックアップに合わせる）
 - [ ] **Step 2: JS のテストが通ることを確かめる** — Run: `node --test tests/js/aggregate.test.mjs` / Expected: PASS。

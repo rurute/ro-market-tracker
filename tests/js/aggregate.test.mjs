@@ -189,3 +189,42 @@ test("history counts from collection start, not the filtered selection", () => {
   const none = summarize([], NOW, "2026-12-01");
   assert.equal(none.line7.missing, "empty");
 });
+
+test("compactNumber K/M/G with 3 significant digits", () => {
+  const { compactNumber } = A;
+  const cases = [[0, "0"], [999, "999"], [1000, "1K"], [12500, "12.5K"], [624000, "624K"], [999499, "999K"],
+    [999500, "1M"], [999999, "1M"], [380000000, "380M"], [1271612500, "1.27G"], [1500000000, "1.5G"], [1439937500, "1.44G"]];
+  for (const [v, s] of cases) assert.equal(compactNumber(v), s, String(v));
+});
+
+test("axisTickFormatter aligns unit and decimals across ticks", () => {
+  const { axisTickFormatter } = A;
+  let f = axisTickFormatter([0, 2e8, 4e8, 6e8, 8e8, 1e9, 1.2e9, 1.26968e9]);
+  assert.equal(f(1.26968e9), "1.27G");
+  assert.equal(f(1.2e9), "1.20G");
+  assert.equal(f(2e8), "0.20G");
+  assert.equal(f(0), "0");
+  f = axisTickFormatter([1.38e9, 1.4e9, 1.42e9]);
+  assert.equal(f(1.38e9), "1.38G");
+  assert.equal(f(1.4e9), "1.40G");
+  assert.equal(axisTickFormatter([1.2e9, 1.4e9, 1.6e9])(1.4e9), "1.4G");
+  f = axisTickFormatter([1.25e9, 1.5e9]);
+  assert.equal(f(1.25e9), "1.25G");
+  assert.equal(f(1.5e9), "1.50G");
+  assert.equal(axisTickFormatter([3e8, 3.5e8, 4e8])(3.5e8), "350M");
+  assert.equal(axisTickFormatter([400, 500, 800])(500), "500");
+  f = axisTickFormatter([6e4, 5e8, 1e9]);
+  assert.equal(f(6e4), "0.00006G");
+  assert.equal(f(5e8), "0.50000G");
+});
+
+test("selectionLabel", () => {
+  const { selectionLabel } = A;
+  const none = { refine: null, enchant: null, grade: null, card: null };
+  assert.equal(selectionLabel({ ...none, refine: new Set([9]), enchant: new Set([1]), grade: new Set([0]) }), "+9・エンチャあり・超越なし");
+  assert.equal(selectionLabel({ ...none, refine: new Set([7, 8]) }), "+7/+8");
+  assert.equal(selectionLabel(none), "すべて");
+  assert.equal(selectionLabel({ ...none, refine: new Set() }), "すべて");
+  assert.equal(selectionLabel({ ...none, card: new Set([1]) }), "カードあり");
+  assert.equal(selectionLabel({ ...none, grade: new Set([1]) }), "★1");
+});

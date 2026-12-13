@@ -199,6 +199,63 @@
     return { latest, line7, line28: line(28), short, band };
   }
 
+  // K / M / G with 3 significant digits, no trailing zeros, no "z" (spec §5).
+  const UNITS = [[1e9, "G"], [1e6, "M"], [1e3, "K"]];
+
+  function trimZeros(str) {
+    return str.includes(".") ? str.replace(/0+$/, "").replace(/\.$/, "") : str;
+  }
+
+  function compactNumber(v) {
+    if (v === 0) return "0";
+    const scales = [[1, ""], [1e3, "K"], [1e6, "M"], [1e9, "G"]];
+    let k = scales.length - 1;
+    while (k > 0 && Math.abs(v) < scales[k][0]) k--;
+    let r = Number((v / scales[k][0]).toPrecision(3));
+    if (Math.abs(r) >= 1000 && k < scales.length - 1) {
+      k++;
+      r = Number((v / scales[k][0]).toPrecision(3));
+    }
+    return trimZeros(r.toString()) + scales[k][1];
+  }
+
+  // Fewest decimals that write x exactly (x already rounded).
+  function decimalsOf(x) {
+    for (let d = 0; d <= 20; d++) {
+      if (Math.abs(Number(x.toFixed(d)) - x) <= 1e-12 * Math.max(1, Math.abs(x))) return d;
+    }
+    return 20;
+  }
+
+  // One unit and one number of decimals for every tick on an axis, chosen so that no tick
+  // loses digits below 3 significant figures (dashboard plan, Task 1).
+  function axisTickFormatter(tickValues) {
+    const maxAbs = Math.max(0, ...tickValues.map((v) => Math.abs(v)));
+    const found = UNITS.find(([u]) => maxAbs >= u);
+    const unit = found ? found[0] : 1;
+    const suffix = found ? found[1] : "";
+    let decimals = 0;
+    for (const v of tickValues) {
+      if (v === 0) continue;
+      decimals = Math.max(decimals, decimalsOf(Number((v / unit).toPrecision(3))));
+    }
+    return (v) => (v === 0 ? "0" : (v / unit).toFixed(decimals) + suffix);
+  }
+
+  function selectionLabel(sel) {
+    const vals = (set) => (set && set.size ? [...set].sort((a, b) => a - b) : null);
+    const parts = [];
+    const add = (set, label) => {
+      const v = vals(set);
+      if (v) parts.push(v.map(label).join("/"));
+    };
+    add(sel.refine, (v) => `+${v}`);
+    add(sel.enchant, (v) => (v ? "エンチャあり" : "エンチャなし"));
+    add(sel.grade, (v) => (v ? `★${v}` : "超越なし"));
+    add(sel.card, (v) => (v ? "カードあり" : "カードなし"));
+    return parts.length ? parts.join("・") : "すべて";
+  }
+
   // A run is every 3 hours; more than about two missed runs means collection has stopped.
   const STALE_HOURS = 7;
 
@@ -210,6 +267,7 @@
   const api = {
     I, filterTrades, dailyStats, hoursSince, STALE_HOURS, linePrice, quantile, dateRange, addDays,
     rollingMedian, rollingBand, trendChange, bandPosition, axisRange, topCombos, summarize,
+    compactNumber, axisTickFormatter, selectionLabel,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof window !== "undefined") window.ROAgg = api;

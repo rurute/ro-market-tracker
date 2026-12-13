@@ -6,7 +6,8 @@ param(
     [int]$Port = 8765
 )
 $ErrorActionPreference = "Stop"
-$url = "http://localhost:$Port/"
+# 127.0.0.1, not localhost: Windows tries ::1 first and WSL forwards only IPv4, so localhost waits ~2 s per try.
+$url = "http://127.0.0.1:$Port/"
 
 function Test-Dashboard {
     try {

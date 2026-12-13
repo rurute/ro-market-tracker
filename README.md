@@ -21,7 +21,7 @@ powershell.exe -ExecutionPolicy Bypass -File scripts/open-dashboard.ps1
 # ポートなどを変える: ... -File scripts/open-dashboard.ps1 -Port 8800
 ```
 
-WSL で直接動かすなら、リポジトリ直下で `python3 -m rotracker serve`（`http://localhost:8765/`、127.0.0.1 だけで待ち受ける）。同じポートがすでに使われていると、`serve` はエラーで終わる（スクリプトは先に確かめて、二重に起動しない）。
+WSL で直接動かすなら、リポジトリ直下で `python3 -m rotracker serve`（`http://127.0.0.1:8765/`、127.0.0.1 だけで待ち受ける。Windows では `localhost` だと IPv6 を先に試して数秒待つことがあるので、127.0.0.1 で開く）。同じポートがすでに使われていると、`serve` はエラーで終わる（スクリプトは先に確かめて、二重に起動しない）。
 
 サーバーを止めるには、スクリプトが開いた最小化済みの wsl ウィンドウを閉じるか、その中で Ctrl-C を押す。
 
@@ -108,9 +108,9 @@ Unregister-ScheduledTask -TaskName "RO market tracker" -Confirm:$false
 
 ## 届かないとき
 
-ブラウザで `http://localhost:8765/` が開けないときは、次を確かめる。
+ブラウザで `http://127.0.0.1:8765/` が開けないときは、次を確かめる。
 
-- Windows から `curl http://localhost:8765/` が通るか（PowerShell では `curl.exe`）。通らなければ、`%UserProfile%\.wslconfig` の `[wsl2]` に `localhostForwarding=true` があるか（無ければ足して `wsl --shutdown`）
+- Windows から `curl http://127.0.0.1:8765/` が通るか（PowerShell では `curl.exe`）。通らなければ、`%UserProfile%\.wslconfig` の `[wsl2]` に `localhostForwarding=true` があるか（無ければ足して `wsl --shutdown`）
 - サーバーが動いているか（WSL で `ss -ltn | grep 8765`）。`logs/` の最新のログも見る
 
 ## データとログ

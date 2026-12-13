@@ -52,7 +52,7 @@
   - 引数なし: アプリ（窓とサーバー、モードによってはトレイ）。
   - `fetch`: 1 回分の取得をして終わる（タスクスケジューラから呼ぶ）。窓は出ない。
 - 配り方: zip は Google Drive などに置き、そのリンクを Discord に貼る（ユーザーの決定。Discord の無料のアップロード上限 10 MB を超えるため）。
-- zip の中から直接 .exe を開いた（パスが `%TEMP%` の下）ときは、「zip を展開してから開いてください」とダイアログを出して終わる（一時フォルダを登録させないため）。
+- zip の中から直接 .exe を開いた（パスが `%TEMP%` の下）ときは、「zip を展開してから開いてください」とダイアログを出して終わる（一時フォルダを登録させないため）。ただしこれは届く範囲だけの守り: 展開ツールによっては .exe だけが一時フォルダにコピーされ、Python が動く前に PyInstaller の「Failed to load Python DLL」で止まる。そのため `はじめに.txt` の冒頭と Discord に貼る案内文に「必ず『すべて展開』してから開く。Failed to load Python DLL と出たら展開していない」と書く。
 - .exe に Windows の版情報（プロパティの「詳細」に出るもの）を `__version__` から入れる（次の回の更新の確認で使う）。
 - 署名はしない。初回は SmartScreen の「PC を保護しました」→「詳細情報」→「実行」が要る。これを配布物に同梱する `はじめに.txt` に書く。
 - 同梱するもの: Python 本体、`tzdata`（Windows には `zoneinfo` 用のデータが無いため。無いと `Asia/Tokyo` が読めずに落ちる）、`report_assets`、Chart.js（`chart.umd.min.js`、版は今の 4.6.3 に固定）、アイコン。
@@ -77,7 +77,7 @@
 - 手順を README に書く:
   1. WSL のタスクを止める: `schtasks /Change /TN "RO market tracker" /DISABLE`（動いている取得があれば終わるのを待つ）。
   2. WSL の `serve` を止める。アプリを一度開いていたら、トレイの「終了」で終える（`tray` では窓を閉じても終わらない）。
-  3. WSL で `sqlite3 data/market.db ".backup '/mnt/c/Users/<名前>/AppData/Local/ROMarketTracker/market.db'"` でコピーする（WAL の中身ごと一つのファイルになる）。
+  3. WSL でコピー先のフォルダを作り（`mkdir -p /mnt/c/Users/<名前>/AppData/Local/ROMarketTracker`）、`python3 -c "import sqlite3; s=sqlite3.connect('data/market.db'); d=sqlite3.connect('<コピー先>/market.db'); s.backup(d)"` でコピーする（WAL の中身ごと一つのファイルになる。`sqlite3` コマンドは要らない）。コピー先に `market.db` が既にあれば（アプリを試しに開いていた）、先に消す。
   4. アプリを開く。
 - 前の版の DB を開いたときに列を足す今の仕組みがそのまま効く。
 - 今の WSL のタスク（`RO market tracker`）は、アプリの初回の起動で、モードが `scheduler` なら .exe を呼ぶものに置き換わり、ほかのモードなら消える（下の 5）。
@@ -96,7 +96,7 @@
 - **起動のたびに**、登録を今のモードに合わせ直す（両方向）:
   - 今のモードに要る登録が無い、または今の .exe の場所を指していなければ、登録し直す（フォルダを移した、新しい版に入れ替えた、に備える）。
   - 今のモードに要らない登録（タスク `RO market tracker`、スタートアップの値 `ROMarketTracker`）があれば消す。**中身が何を指していても**（WSL を呼ぶ前のタスクでも）消す。理由: DB が 2 つあると順番札（DB の中の行）も 2 つになり、互いを止めないので、同じアイテムを公式に二重に問い合わせてしまう。同じ名前のタスクはこのツールのものだけ、という前提で決めた。開発用の PC で試しに .exe を開いただけでも WSL のタスクは消える。ユーザーはこれでよいと決めた（試した時点で .exe に移ったとみなす）。
-- タスクの登録・削除は `schtasks.exe` を呼ぶ（PowerShell を経由しない。実行ポリシーの影響を受けないため）。※ Claude の判断。登録は `schtasks /Create /TN "RO market tracker" /XML <file> /F`。コマンドの引数では「取り逃した回を後で実行」「多重起動しない」「30 分で打ち切り」を指定できず、`/TR` は 261 文字の制限と、空白や日本語を含むパスの引用が危ういため。XML はコードで作り、UTF-16 LE（BOM 付き）で一時ファイルに書く: 1 時間ごとの繰り返しのトリガー、`StartWhenAvailable=true`、`MultipleInstancesPolicy=IgnoreNew`、`ExecutionTimeLimit=PT30M`、`LogonType=InteractiveToken`、`RunLevel=LeastPrivilege`、実行するのは `<exe>` と引数 `fetch`。登録先の確認は `schtasks /Query /TN ... /XML` の `<Command>` を見る。スタートアップは `winreg`。
+- タスクの登録・削除は `schtasks.exe` を呼ぶ（PowerShell を経由しない。実行ポリシーの影響を受けないため）。※ Claude の判断。登録は `schtasks /Create /TN "RO market tracker" /XML <file> /F`。コマンドの引数では「取り逃した回を後で実行」「多重起動しない」「30 分で打ち切り」を指定できず、`/TR` は 261 文字の制限と、空白や日本語を含むパスの引用が危ういため。XML はコードで作り、UTF-16 LE（BOM 付き）で一時ファイルに書く: 1 時間ごとの繰り返しのトリガー、`StartWhenAvailable=true`、`MultipleInstancesPolicy=IgnoreNew`、`ExecutionTimeLimit=PT30M`、`LogonType=InteractiveToken`、`RunLevel=LeastPrivilege`、実行するのは `<exe>` と引数 `fetch`。登録先の確認は `schtasks /Query /TN ... /XML` の `<Command>` を見る。`schtasks` は `creationflags=subprocess.CREATE_NO_WINDOW` で呼び（起動のたびにコンソールの窓が一瞬出ないように）、終了コードと stderr を確かめる。スタートアップは `winreg`。
 - `manual` も、窓を開いている間は `run_job` を回す。理由: カード除外価格（`price_pending_cards`）と 60 日の自動停止（`pause_stale`）は `run_job` の中でしか行われず、開く・追加（`attempt_item`）では行われない。回さないと、手動の人のカード付きの取引がずっと `pending` のままになり、「計算を変えない」に反する。最初の会話で「手動だけ: アプリを開いている間だけ取得する」と説明した意味とも合う。※ Claude の判断（builder check の問い 1）。
 - アプリの中の定期取得（`tray`、`manual` の窓が開いている間）: 起動して 1 分後に 1 回、その後は前の回の開始から 1 時間ごと。前の回が終わっていなければ次は見送る。`run_job` の記録（`job_runs`）は `fetch` と同じに残すので、画面の「取得の状態」はそのまま意味を持つ。
 - 1 台で二つのモードが同時に動かないように、モードの切り替えで前のモードの登録を消す。それでも重なったとき（たとえば切り替え直後）は、今の順番札と 2 時間 45 分の決まりで、問い合わせは増えない。
@@ -109,7 +109,7 @@
   - データの場所（`%LOCALAPPDATA%\ROMarketTracker`）を開くボタン（エクスプローラーで開く）。
   - 版（例 `v0.1.0`）。
 - 設定は API で読み書きする: `GET /api/settings`、`POST /api/settings`（今の操作系 API と同じく、専用ヘッダー必須）。
-- **切り替えの手順**: (1) 新しいモードに要る登録をする → (2) 古いモードの要らない登録を消す → (3) `settings.json` を書く → (4) 動いているアプリに反映する（アプリの中の定期取得を始める／止める、窓を閉じたときの動きを変える）。(1)〜(3) のどこかで失敗したら、その回に足した登録を取り消し、パネルに赤でエラーを出す（`settings.json` は前のまま）。取り消しにも失敗したら、その旨も出す（次の起動の合わせ直しで揃う）。
+- **切り替えの手順**: (1) 新しいモードに要る登録をする → (2) `settings.json` を書く → (3) 古いモードの要らない登録を消す → (4) 動いているアプリに反映する（アプリの中の定期取得を始める／止める、窓を閉じたときの動きを変える、トレイのアイコン: `tray` に入るときは新しい `Icon` を作って `run_detached()`、出るときは `icon.stop()`。止めた `Icon` は使い回さない）。(1)・(2) で失敗したら、その回に足した登録を取り消し、パネルに赤でエラーを出す（`settings.json` は前のまま）。(3) で失敗したら、設定は新しいモードのまま、消せなかった登録をパネルに黄で出す（次の起動の合わせ直しで消す）。取り消しにも失敗したら、その旨も出す（次の起動の合わせ直しで揃う）。
 - `settings.json` は、設定の保存と窓の大きさの保存が別のスレッドから書くので、ロックをかけ、一時ファイルに書いて `os.replace` で置き換える。壊れていれば既定の値で始め、壊れたファイルは `settings.json.bad` に退避する。
 - WSL の開発サーバー（`python -m rotracker serve`）ではモードの切り替えは出さない（`GET /api/settings` が `available: false` を返し、⚙ には版だけ出す）。
 - **取得の状態の表示**:
@@ -127,8 +127,8 @@
   - `webview.start()` はメインスレッドで呼ぶ。エンジンは `gui='edgechromium'` に固定する（WebView2 が無いときに別のエンジンへ落ちず、上の 1 のエラーになるように）。
   - サーバーとアプリの中の定期取得は別のスレッド。pystray は `run_detached()` で動かす。
   - `tray` で窓を閉じたときは、`events.closing` で閉じるのを取り消して `window.hide()` する（窓を壊すと `start()` が戻り、開き直せなくなる）。トレイの「開く」と `/api/app/show` は `window.show()` と前面化。
-  - トレイの「終了」は `window.destroy()` → `start()` が戻ったら、トレイ・サーバーを止めて終わる。
-  - `--minimized`（スタートアップから）のときは窓を `hidden=True` で作る（`start()` には窓が 1 つ要る）。トレイだけが見える。
+  - トレイの「終了」は、終了中の印を立ててから `window.destroy()` → `start()` が戻ったら、トレイ・サーバーを止めて終わる。`closing` の処理が閉じるのを取り消すのは、モードが `tray` で、かつ終了中の印が無いときだけ（WinForms では `destroy()` も同じ閉じる処理を通るため）。
+  - `--minimized`（スタートアップから）のときは窓を `hidden=True` で作る（`start()` には窓が 1 つ要る）。トレイだけが見える。ただし今のモードが `tray` でなければ `--minimized` を無視し、登録を合わせ直してから窓を普通に出す（見えず閉じられないプロセスを残さないため）。
 - 窓の題名は「RO 相場トラッカー」、大きさは前回のものを `settings.json` に覚える。※ Claude の判断。
 - ログ: アプリは何日も動くので、日付が変わったら `logs\YYYY-MM-DD.log` を切り替える。windowed の .exe では `sys.stderr` が `None` なので、画面への出力の handler は付けない。
 - 終了時は取得中なら終わるのを待たずに止める（順番札はリース切れで外れる。今の仕組み）。
@@ -169,3 +169,4 @@
 - 作り手の目での確認（builder check）: 問い 2 件（`manual` でのカード除外価格と自動停止、起動時に要らない登録と WSL のタスクを消すか）。どちらも Claude の判断で決めて反映した（5 の該当箇所）。
 - 1 回目（HEAD 642aedb）: CHANGES_REQUESTED。D 7 件（schtasks の XML 登録、変える既存ファイルの一覧と `fetch_mode`、yaml の import と config の読み込み、pywebview・pystray のスレッドと閉じ方、切り替えの手順と失敗時の取り消し・`settings.json` の同時書き込み、データの場所を開く API、引き継ぎの手順）を直した。
 - 1 回目の H 2 件はユーザーが決めた: zip はリンクで配る（Google Drive など）／起動時に WSL のタスクも消す（試しに開いただけでも）。S 4 件（名前付き mutex、日ごとのログと stderr、zip の中からの起動の検出、.exe の版情報）は Claude の案として入れた。
+- 2 回目（HEAD f52d666）: CHANGES_REQUESTED。D 6 件（切り替え時のトレイのアイコン、`tray` 以外での `--minimized`、schtasks のコンソールの窓、zip の中からの起動の守りの限界と案内、引き継ぎのコピー先のフォルダと `sqlite3` コマンド、終了がアプリ自身の閉じる処理で取り消されること）を直した。S 1 件（切り替えで設定を先に書く順）は Claude の案として入れた。

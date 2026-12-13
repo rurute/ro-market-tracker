@@ -1,0 +1,10 @@
+proxy_tools 0.1.0 (http://github.com/jtushman/proxy_tools)
+
+This package's source distribution contains no licence file. The text below is
+taken from its published metadata and source header; no licence text is
+reproduced here because upstream does not ship one.
+
+  Package metadata:  License: MIT   (classifier: License :: OSI Approved :: MIT License)
+  Source header:     "Proxy. Extracted from Werkzeug
+                      :copyright: (c) 2013 by Armin Ronacher (adapted by Jonathan Tushman 2014).
+                      :license: BSD, see LICENSE for more details."

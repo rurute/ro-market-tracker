@@ -6,15 +6,72 @@
 
 設計: `docs/superpowers/specs/2026-12-13-ro-market-tracker-design.md`
 
-## 必要なもの
+## Windows アプリとして使う
+
+配布物は `ROMarketTracker-<版>.zip`（中身はフォルダ `ROMarketTracker\` 一つ）。
+
+1. zip を右クリック →「すべて展開」してから、展開したフォルダの `ROMarketTracker.exe` を開く。**展開せずに開かない**（「Failed to load Python DLL」と出たら展開していない）。
+2. 初回は SmartScreen の「PC を保護しました」→「詳細情報」→「実行」。署名はしていない。
+3. 窓が出る。検索欄にアイテム名を入れて追加すると、取得してグラフが出る。
+4. 画面の ⚙ から、取得のモードを選ぶ（初回の既定は「トレイ常駐」）。
+
+| モード | 動き |
+| --- | --- |
+| トレイ常駐 | 窓を閉じてもトレイに残り、1 時間ごとに取得する。トレイの「終了」で終わる |
+| タスクスケジューラ | アプリを閉じていても、Windows が 1 時間ごとに取得する（タスク `RO market tracker`） |
+| 手動だけ | アプリを開いている間だけ、1 時間ごとに取得する。窓を閉じると終わる |
+
+「PC の起動時に開く」をオンにすると、サインインしたときにトレイだけで起動する（スタートアップの値 `ROMarketTracker`）。
+
+- **データの場所**: `%LOCALAPPDATA%\ROMarketTracker\`（`market.db`・`logs\`・`settings.json`・`app.json`）。設定の「データの場所を開く」でも開ける。フォルダを別の場所に移しても、新しい版に入れ替えても、データは残る
+- 使うのをやめるとき: 設定で「手動だけ」にしてから、トレイの「終了」→ 展開したフォルダを消す。データが要らなければ `%LOCALAPPDATA%\ROMarketTracker` も消す
+- 新しい版に入れ替えるとき: 古いフォルダを消して、新しい zip を展開する
+- zip の中には `はじめに.txt` と、同梱したソフトのライセンス文（`LICENSES\`）が入っている
+- `.exe` を開くと、今の WSL 用のタスク `RO market tracker`（WSL を呼ぶもの）は消える（モードが「タスクスケジューラ」なら、`.exe` を呼ぶものに置き換わる）
+
+## ビルド
+
+Windows で `dist\ROMarketTracker-<版>.zip` を作る。PyInstaller は WSL から Windows 用の .exe を作れないので、Windows 側の Python でビルドする。
+
+### 1. Windows に Python を入れる（1 回だけ）
+
+1. python.org から Windows 用の Python 3.12（64 bit）を入れる。「Add python.exe to PATH」は付けない
+2. `py -3.12 --version` が `Python 3.12.x` を返すことを確かめる
+
+### 2. ビルドする
+
+リポジトリ直下から（WSL からでも、PowerShell からでも同じ）:
+
+```bash
+powershell.exe -ExecutionPolicy Bypass -File scripts/build-windows.ps1
+```
+
+流れ: リポジトリを `%TEMP%\rotracker-build` へ `robocopy` でコピー（WSL のパスから直接ビルドすると遅く、壊れることがあるため）→ venv を作って `requirements-windows.txt`（版を固定）を入れる → アイコンと版情報を作る → PyInstaller（onedir）→ `はじめに.txt` とライセンス文（`LICENSES\`）を入れる → zip → リポジトリの `dist\` にコピー。ライセンス文が見つからない同梱パッケージが 1 つでもあれば失敗する。版は `rotracker/__init__.py` の `__version__` が元。
+
+## 今の WSL の DB の引き継ぎ
+
+WSL で貯めた DB を Windows アプリへ移す手順（自分用）。
+
+1. WSL のタスクを止める: `schtasks /Change /TN "RO market tracker" /DISABLE`（動いている取得があれば終わるのを待つ）。
+2. WSL の `serve` を止める。アプリを一度開いていたら、トレイの「終了」で終える（`tray` では窓を閉じても終わらない）。
+3. WSL でコピー先のフォルダを作り（`mkdir -p /mnt/c/Users/<名前>/AppData/Local/ROMarketTracker`）、`python3 -c "import sqlite3; s=sqlite3.connect('data/market.db'); d=sqlite3.connect('<コピー先>/market.db'); s.backup(d); d.close(); s.close()"` でコピーする（WAL の中身ごと一つのファイルになる。`sqlite3` コマンドは要らない。コピー先に DB が既にあっても `backup` が正しく上書きするので、手で消さない。消すと残った `-wal` が新しいファイルに当たって壊れることがある）。
+4. アプリを開く。
+
+前の版の DB を開いたときに列を足す今の仕組みがそのまま効く。今の WSL のタスク（`RO market tracker`）は、アプリの初回の起動で、モードが「タスクスケジューラ」なら .exe を呼ぶものに置き換わり、ほかのモードなら消える。
+
+## 開発（WSL）
+
+以降は WSL での開発用の使い方（`python3 -m rotracker`、`scripts/register-task.ps1`、`scripts/open-dashboard.ps1`）。Windows アプリ（.exe）では、タスクの登録も起動もアプリが自分で行う。
+
+### 必要なもの
 
 - WSL の Ubuntu と、システムの `python3`（3.12）
 - PyYAML（`sudo apt install python3-yaml`。入っていれば不要）
-- グラフの表示にはインターネット接続（Chart.js を CDN から読む）
+- Chart.js は同梱（`rotracker/report_assets/chart.umd.min.js`、4.6.3）。グラフの表示にインターネット接続は要らない
 
-## 起動と使い方
+### 起動と使い方
 
-WSL のリポジトリ直下から、次のスクリプト（Windows の PowerShell を呼ぶ）でサーバーを起動してダッシュボードをブラウザで開く（サーバーがすでに動いていれば、開くだけ）。
+WSL のリポジトリ直下から、次のスクリプト（Windows の PowerShell を呼ぶ。`open-dashboard.ps1` は開発用）でサーバーを起動してダッシュボードをブラウザで開く（サーバーがすでに動いていれば、開くだけ）。
 
 ```bash
 powershell.exe -ExecutionPolicy Bypass -File scripts/open-dashboard.ps1
@@ -91,6 +148,8 @@ python3 -m rotracker fetch    # 期限の来たアイテムを取得して保存
 
 ## 定期実行（Windows タスクスケジューラ）
 
+開発用（WSL を呼ぶタスク）。Windows アプリでは、設定で「タスクスケジューラ」を選ぶ。`register-task.ps1` は開発用で、.exe を開くと、ここで登録した WSL のタスクは消える（モードが「タスクスケジューラ」なら .exe のものに置き換わる）。
+
 登録（1 時間ごと。PC が止まっていて実行できなかった回は、起動後にすぐ実行する）:
 
 ```bash
@@ -114,6 +173,8 @@ Unregister-ScheduledTask -TaskName "RO market tracker" -Confirm:$false
 - サーバーが動いているか（WSL で `ss -ltn | grep 8765`）。`logs/` の最新のログも見る
 
 ## データとログ
+
+（WSL の開発の場合。Windows アプリのデータの場所は上の「Windows アプリとして使う」を見る。）
 
 - `data/market.db`: 追跡するアイテム（`items`）、取引（`trades`）、実行記録（`fetch_runs`・`job_runs`）、検索の控え（`search_cache`）、カードの名前と ID（`card_items`）。消さずに貯め続ける。前の版の DB は、開いたときに列が自動で追加される
 - `logs/YYYY-MM-DD.log`: 実行ごとに、アイテムごとの受信件数・新規件数・飛ばした行数・取りこぼしの判定を記録する

@@ -5,3 +5,6 @@ __pycache__/
 .venv/
 .ai/
 .superpowers/
+dist/
+packaging/icon.ico
+packaging/version_info.txt

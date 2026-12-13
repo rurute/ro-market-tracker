@@ -1,0 +1,26 @@
+# Pinned for the Windows build (Python 3.12, win_amd64). Resolved 2026-12-13.
+# packaging/collect_licenses.py uses the same split: only RUNTIME packages (and their
+# dependencies) get their licence text shipped in the zip. BUILD-ONLY packages are not shipped.
+
+# --- RUNTIME (shipped inside the app) ---
+pywebview==6.2.1
+proxy_tools==0.1.0
+bottle==0.13.5
+typing_extensions==4.16.0
+pythonnet==3.2.1
+clr_loader==0.3.1
+cffi==2.1.1
+pycparser==3.12
+pystray==0.19.5
+six==1.17.0
+Pillow==13.0.0
+tzdata==2026.6
+
+# --- BUILD-ONLY (PyInstaller and its dependencies; not shipped) ---
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+altgraph==0.17.5
+packaging==26.4
+pefile==2024.8.26
+pywin32-ctypes==0.2.3
+setuptools==84.2.1

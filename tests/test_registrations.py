@@ -97,8 +97,9 @@ class ReconcileTests(unittest.TestCase):
         self.assertEqual(b.run, R.run_command(EXE))
 
     def test_reconcile_noop_when_matching(self):
-        b = FakeBackend(task=EXE, run=R.run_command(EXE))
+        b = FakeBackend(task=EXE)
         self.assertEqual(R.reconcile(b, "scheduler", False, EXE), [])
+        self.assertEqual(writes(b), [])
         b = FakeBackend(run=R.run_command(EXE))
         self.assertEqual(R.reconcile(b, "tray", True, EXE), [])
         self.assertEqual(writes(b), [])
@@ -107,6 +108,22 @@ class ReconcileTests(unittest.TestCase):
         b = FakeBackend(task="wsl.exe", fail={"delete_task"})
         warnings = R.reconcile(b, "tray", False, EXE)
         self.assertEqual(len(warnings), 1)
+        self.assertTrue(warnings[0].startswith("前の設定の登録を消せませんでした（次に開いたときにもう一度消します）: "))
+
+    def test_reconcile_register_failure_message(self):
+        b = FakeBackend(fail={"create_task"})
+        warnings = R.reconcile(b, "scheduler", False, EXE)
+        self.assertEqual(len(warnings), 1)
+        self.assertTrue(warnings[0].startswith("定期取得の登録を直せませんでした: "))
+
+    def test_reconcile_survives_oserror(self):
+        class Boom(FakeBackend):
+            def create_task(self, exe):
+                raise OSError("no temp dir")
+
+        warnings = R.reconcile(Boom(), "scheduler", False, EXE)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("no temp dir", warnings[0])
 
 
 class SwitchTests(unittest.TestCase):
@@ -161,10 +178,41 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(self.store.load().mode, "manual")
 
     def test_switch_registration_failure_rolls_back_others(self):
-        b = FakeBackend(fail={"create_task"})
+        # set_run succeeds, then the store fails: the run value is undone.
+        b = FakeBackend()
+        rec = RecordingStore(self.store, b.calls, fail=True)
+        res = R.switch(b, rec, "tray", True, EXE)
+        self.assertFalse(res.ok)
+        self.assertIsNone(b.run)
+        self.assertIsNone(b.task)
+        self.assertEqual(self.store.load().mode, "tray")
+        self.assertIn("delete_run", b.calls)
+
+    def test_switch_second_registration_fails_undoes_first(self):
+        b = FakeBackend(fail={"set_run"})
+        # No mode wants both today; force it so the task is created, then set_run fails.
+        orig = R.wanted
+        R.wanted = lambda m, a: Wanted(True, True)
+        self.addCleanup(setattr, R, "wanted", orig)
         res = R.switch(b, self.store, "scheduler", False, EXE)
         self.assertFalse(res.ok)
-        self.assertEqual(self.store.load().mode, "tray")
+        self.assertIsNone(b.task)
+        self.assertIsNone(b.run)
+
+    def test_switch_rollback_deletes_stale_entry_without_restoring(self):
+        b = FakeBackend(run=R.run_command(r"C:\old\ROMarketTracker.exe"))
+        rec = RecordingStore(self.store, b.calls, fail=True)
+        res = R.switch(b, rec, "tray", True, EXE)
+        self.assertFalse(res.ok)
+        self.assertIsNone(b.run)
+
+    def test_switch_rollback_keeps_matching_run(self):
+        b = FakeBackend(run=R.run_command(EXE))
+        rec = RecordingStore(self.store, b.calls, fail=True)
+        res = R.switch(b, rec, "tray", True, EXE)
+        self.assertFalse(res.ok)
+        self.assertEqual(b.run, R.run_command(EXE))
+        self.assertNotIn("delete_run", b.calls)
 
     def test_switch_unknown_mode(self):
         with self.assertRaises(ValueError):

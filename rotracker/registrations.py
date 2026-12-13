@@ -19,6 +19,7 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 _NS = "http://schemas.microsoft.com/windows/2004/02/mit/task"
 
 MSG_SWITCH_FAILED = "設定を変えられませんでした: {}"
+MSG_FIX_FAILED = "定期取得の登録を直せませんでした: {}"
 MSG_CLEANUP_FAILED = "前の設定の登録を消せませんでした（次に開いたときにもう一度消します）: {}"
 
 
@@ -71,7 +72,7 @@ _DECL = re.compile(r"^\s*<\?xml[^>]*\?>")
 
 
 def parse_task_command(xml_text: str) -> str | None:
-    text = _DECL.sub("", xml_text.lstrip("﻿"), count=1)
+    text = _DECL.sub("", xml_text.lstrip("\ufeff"), count=1)
     try:
         root = ET.fromstring(text)
     except ET.ParseError as e:
@@ -122,10 +123,13 @@ class OsBackend:
 
     def create_task(self, exe: str) -> None:
         xml = '<?xml version="1.0" encoding="UTF-16"?>\n' + task_xml(exe, datetime.now())
-        fd, path = tempfile.mkstemp(suffix=".xml")
         try:
+            fd, path = tempfile.mkstemp(suffix=".xml")
             with os.fdopen(fd, "wb") as f:
                 f.write(xml.encode("utf-16"))  # UTF-16 LE with BOM
+        except OSError as e:
+            raise RegistrationError(f"タスクの一時ファイルを書けません: {e}") from e
+        try:
             code, _out, err = self._schtasks("/Create", "/TN", TASK_NAME, "/XML", path, "/F")
         finally:
             try:
@@ -251,13 +255,13 @@ def _remove_unwanted(backend: Backend, want: Wanted, warnings: list[str]) -> Non
         try:
             if backend.task_command() is not None:
                 backend.delete_task()
-        except RegistrationError as e:
+        except (RegistrationError, OSError) as e:
             warnings.append(MSG_CLEANUP_FAILED.format(e))
     if not want.run:
         try:
             if backend.run_value() is not None:
                 backend.delete_run()
-        except RegistrationError as e:
+        except (RegistrationError, OSError) as e:
             warnings.append(MSG_CLEANUP_FAILED.format(e))
 
 
@@ -268,14 +272,14 @@ def reconcile(backend: Backend, mode: str, autostart: bool, exe: str) -> list[st
         try:
             if not _task_ok(backend, exe):
                 backend.create_task(exe)
-        except RegistrationError as e:
-            warnings.append(MSG_SWITCH_FAILED.format(e))
+        except (RegistrationError, OSError) as e:
+            warnings.append(MSG_FIX_FAILED.format(e))
     if want.run:
         try:
             if not _run_ok(backend, exe):
                 backend.set_run(exe)
-        except RegistrationError as e:
-            warnings.append(MSG_SWITCH_FAILED.format(e))
+        except (RegistrationError, OSError) as e:
+            warnings.append(MSG_FIX_FAILED.format(e))
     _remove_unwanted(backend, want, warnings)
     return warnings
 

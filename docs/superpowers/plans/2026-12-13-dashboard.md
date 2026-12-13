@@ -61,13 +61,14 @@ README.md                   # 変更（Task 2）
 **Interfaces:**
 - Produces（`module.exports` と `window.ROAgg` に追加）:
   - `compactNumber(v: number) -> string`: Global Constraints の規則。負の数は来ない前提でよいが、0 は `"0"`。丸めた結果が 1,000 に繰り上がったら次の単位にする（999,999 → `"1M"`、999,500 → `"1M"`、999,499 → `"999K"`）
-  - `axisTickFormatter(axisMax: number, step: number) -> (v: number) => string`: 軸の最大値で単位を 1 つ決め（`axisMax` が 1e9 以上なら G、1e6 以上なら M、1e3 以上なら K、それ未満は単位なし）、小数の桁数を `max(0, min(3, ceil(-log10(step / unit))))` にして、すべての目盛りを同じ単位・同じ桁数で出す。`v === 0` は `"0"`
+  - `axisTickFormatter(axisMax: number, step: number) -> (v: number) => string`: 軸の最大値で単位を 1 つ決め（`axisMax` が 1e9 以上なら G、1e6 以上なら M、1e3 以上なら K、それ未満は単位なし）、小数の桁数を「`step / unit` を誤差なく表せる最小の桁数（0〜3。`Math.abs(x * 10**d - Math.round(x * 10**d)) < 1e-9` となる最小の `d`、3 で打ち切り）」にして、すべての目盛りを同じ単位・同じ桁数で出す（間隔を正確に表せるので、目盛りの値の有効数字が削られない）。`v === 0` は `"0"`
   - `selectionLabel(sel: {refine, enchant, grade, card}, grades) -> string`: 各値は `Set` または `null`（null・空 = 条件なし）。条件が 1 つも無ければ `"すべて"`。あれば「精錬・エンチャ・超越・カード」の順に、選んだ値を「/」でつないで「・」で並べる。精錬 `+7`、エンチャ `エンチャあり` / `エンチャなし`、超越 0 は `超越なし`・それ以外は `★N`、カード `カードあり` / `カードなし`。例: `{refine: {9}, enchant: {1}, grade: {0}, card: null}` → `"+9・エンチャあり・超越なし"`、`{refine: {7, 8}, …null}` → `"+7/+8"`
 
 - [ ] **Step 1: 失敗するテストを書く**（`tests/js/aggregate.test.mjs` に追加）
   - `compactNumber`: 0 → `"0"`、999 → `"999"`、1000 → `"1K"`、12500 → `"12.5K"`、624000 → `"624K"`、999499 → `"999K"`、999500 → `"1M"`、999999 → `"1M"`、380000000 → `"380M"`、1271612500 → `"1.27G"`、1500000000 → `"1.5G"`、1439937500 → `"1.44G"`
   - `axisTickFormatter(1.6e9, 2e7)`: 1.38e9 → `"1.38G"`、1.4e9 → `"1.40G"`、0 → `"0"`
   - `axisTickFormatter(1.6e9, 2e8)`: 1.4e9 → `"1.4G"`
+  - `axisTickFormatter(1.6e9, 2.5e8)`: 1.25e9 → `"1.25G"`、1.5e9 → `"1.50G"`
   - `axisTickFormatter(4.15e8, 5e7)`: 3.5e8 → `"350M"`
   - `axisTickFormatter(800, 100)`: 500 → `"500"`
   - `selectionLabel`: 上の 2 例、全部 null → `"すべて"`、`{card: new Set([1])}`（他は null）→ `"カードあり"`、`{grade: new Set([1])}` → `"★1"`

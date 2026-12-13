@@ -1,0 +1,337 @@
+import http.client
+import io
+import json
+import logging
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+from urllib.parse import quote
+
+import rotracker
+from rotracker.db import connect
+from rotracker.items import add_item, get_item
+from rotracker.server import make_server
+from rotracker.slot import RequestSlot
+from tests.helpers import FixtureGet
+
+ITEM = 25865
+OTHER = 470469
+T0 = "2026-12-13T12:00:00"
+FAST = dict(lease=1.0, renew_every=0.1, gap=0, poll=0.005)
+TRACKER = {"X-RO-Tracker": "1"}
+
+
+class Clock:
+    def __init__(self, t=T0):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+class ServerTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.db = Path(self._tmp.name) / "market.db"
+        self.get = FixtureGet()
+        self.now = Clock()
+        self.others = []
+        # Expected fetch warnings stay out of the test output.
+        self.quiet = logging.NullHandler()
+        logging.getLogger("rotracker.fetch").addHandler(self.quiet)
+        self.start()
+
+    def start(self, **kw):
+        kw.setdefault("screen_wait", 1.0)
+        self.server = make_server(self.db, 0, get=self.get, sleep=lambda s: None, now=self.now,
+                                  slot_kwargs=FAST, **kw)
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        for s in self.others:
+            s.release(sent=False)
+        logging.getLogger("rotracker.fetch").removeHandler(self.quiet)
+
+    def request(self, method, path, body=None, headers=None, raw=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            h = dict(headers or {})
+            data = raw
+            if body is not None:
+                data = json.dumps(body).encode()
+                h.setdefault("Content-Type", "application/json")
+            c.request(method, path, body=data, headers=h)
+            r = c.getresponse()
+            payload = r.read()
+            return r, payload
+        finally:
+            c.close()
+
+    def json(self, method, path, body=None, headers=None, raw=None):
+        r, payload = self.request(method, path, body, headers, raw)
+        return r.status, json.loads(payload)
+
+    def post(self, path, body=None, raw=None):
+        return self.json("POST", path, body if body is not None or raw is not None else {},
+                         headers=TRACKER, raw=raw)
+
+    def db_conn(self):
+        c = connect(self.db)
+        self.addCleanup(c.close)
+        return c
+
+    def hold_slot(self):
+        other = RequestSlot(self.db, "other-holder", **FAST)
+        self.assertTrue(other.acquire(1))
+        self.others.append(other)
+
+    # --- tests ---
+
+    def test_dashboard_and_assets(self):
+        status, data = self.json("GET", "/api/dashboard")
+        self.assertEqual(status, 200)
+        self.assertEqual((data["generated_at"], data["items"]), (T0, []))
+        r, body = self.request("GET", "/")
+        self.assertEqual((r.status, r.getheader("Content-Type")), (200, "text/html; charset=utf-8"))
+        html = body.decode("utf-8")
+        for needle in ('id="top"', 'id="status-detail"', 'id="tiles"', 'id="detail"',
+                       "https://cdn.jsdelivr.net/npm/chart.js@4", "/assets/aggregate.js",
+                       "/assets/report.js", "/assets/report.css"):
+            self.assertIn(needle, html)
+        self.assertNotIn('id="data"', html)
+        r, body = self.request("GET", "/assets/report.js")
+        self.assertEqual((r.status, r.getheader("Content-Type")),
+                         (200, "application/javascript; charset=utf-8"))
+        self.assertEqual(body, (Path(rotracker.__file__).parent / "report_assets" / "report.js").read_bytes())
+        r, _ = self.request("GET", "/assets/report.css")
+        self.assertEqual((r.status, r.getheader("Content-Type")), (200, "text/css; charset=utf-8"))
+        self.assertEqual(self.request("GET", "/assets/aggregate.js")[0].status, 200)
+        self.assertEqual(self.request("GET", "/assets/x.js")[0].status, 404)
+        self.assertEqual(self.request("GET", "/assets/../server.py")[0].status, 404)
+        self.assertEqual(self.request("GET", "/nope")[0].status, 404)
+
+    def test_rejects_wrong_host(self):
+        r, _ = self.request("GET", "/api/dashboard", headers={"Host": f"evil.example:{self.port}"})
+        self.assertEqual(r.status, 403)
+        r, _ = self.request("GET", "/api/dashboard", headers={"Host": "localhost:1"})
+        self.assertEqual(r.status, 403)
+        r, _ = self.request("GET", "/api/dashboard", headers={"Host": f"localhost:{self.port}"})
+        self.assertEqual(r.status, 200)
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            c.putrequest("GET", "/api/dashboard", skip_host=True)
+            c.endheaders()
+            self.assertEqual(c.getresponse().status, 403)
+        finally:
+            c.close()
+
+    def test_post_needs_header(self):
+        status, _ = self.json("POST", "/api/items", {"item_id": ITEM})
+        self.assertEqual(status, 403)
+        status, _ = self.json("GET", "/api/search?q=" + quote("トリスカード"))
+        self.assertEqual(status, 403)
+        self.assertEqual(self.get.calls, [])
+        status, _ = self.json("POST", "/api/items", {"item_id": ITEM}, headers={"X-RO-Tracker": "0"})
+        self.assertEqual(status, 403)
+
+    def test_bad_bodies(self):
+        for body in ({}, {"item_id": "25865"}, {"item_id": True}, {"item_id": 1.0}, {"item_id": 0},
+                     {"item_id": -3}, {"item_id": ITEM, "name": 5}, [ITEM]):
+            with self.subTest(body=body):
+                self.assertEqual(self.post("/api/items", body)[0], 400)
+        self.assertEqual(self.post("/api/items", raw=b"{not json")[0], 400)
+        self.assertEqual(self.post("/api/items", raw=b"\xff\xfe")[0], 400)
+        r, _ = self.request("POST", "/api/items", raw=b"x" * 5000, headers=TRACKER)
+        self.assertEqual(r.status, 413)
+        self.assertEqual(self.get.calls, [])
+
+    def test_add_fetches_and_counts_as_open(self):
+        status, data = self.post("/api/items", {"item_id": ITEM, "name": "テスト"})
+        self.assertEqual(status, 200)
+        self.assertIsNone(data["note"])
+        self.assertEqual((data["item"]["item_id"], data["item"]["name"]), (ITEM, "テスト"))
+        self.assertTrue(data["item"]["trades"])
+        self.assertEqual(self.get.calls, [ITEM])
+        c = self.db_conn()
+        self.assertEqual(get_item(c, ITEM)["last_viewed_at"], T0)
+        self.assertEqual([tuple(r) for r in c.execute("SELECT item_id, source FROM fetch_runs")],
+                         [(ITEM, "screen")])
+
+    def test_open_unknown_404_removed_409_no_fetch(self):
+        status, _ = self.post(f"/api/items/{ITEM}/open")
+        self.assertEqual(status, 404)
+        c = self.db_conn()
+        add_item(c, ITEM, None, T0)
+        status, _ = self.post(f"/api/items/{ITEM}/remove")
+        self.assertEqual(status, 200)
+        status, data = self.post(f"/api/items/{ITEM}/open")
+        self.assertEqual((status, data), (409, {"error": "このアイテムは外されています。検索から追加してください"}))
+        self.assertEqual(self.get.calls, [])
+        self.assertEqual(self.post("/api/items/abc/open")[0], 404)
+        self.assertEqual(self.post("/api/items/0/open")[0], 404)
+
+    def test_open_fetches_and_resumes_paused(self):
+        c = self.db_conn()
+        add_item(c, ITEM, None, "2026-12-01T00:00:00")
+        with c:
+            c.execute("UPDATE items SET status='paused', paused_at='2026-12-10T00:00:00'")
+        status, data = self.post(f"/api/items/{ITEM}/open")
+        self.assertEqual((status, data["note"], data["item"]["status"]), (200, None, "active"))
+        self.assertEqual(self.get.calls, [ITEM])
+        self.assertEqual(get_item(c, ITEM)["last_viewed_at"], T0)
+
+    def test_remove_twice_ok(self):
+        self.assertEqual(self.post(f"/api/items/{ITEM}/remove")[0], 404)
+        add_item(self.db_conn(), ITEM, None, T0)
+        self.assertEqual(self.post(f"/api/items/{ITEM}/remove"), (200, {}))
+        self.assertEqual(self.post(f"/api/items/{ITEM}/remove"), (200, {}))
+        self.assertEqual(self.json("GET", "/api/dashboard")[1]["items"], [])
+
+    def test_add_active_or_paused_keeps_order(self):
+        c = self.db_conn()
+        add_item(c, ITEM, None, "2026-12-13T08:00:00")
+        add_item(c, OTHER, None, "2026-12-13T09:00:00")
+        with c:
+            c.execute("UPDATE items SET last_attempt_at = ?", (T0,))  # within the guard: no fetch
+        status, data = self.post("/api/items", {"item_id": ITEM})
+        self.assertEqual((status, data["note"]), (200, None))
+        with c:
+            c.execute("UPDATE items SET status='paused', paused_at=? WHERE item_id=?", (T0, ITEM))
+        status, data = self.post("/api/items", {"item_id": ITEM})
+        self.assertEqual((status, data["item"]["status"]), (200, "active"))
+        ids = [i["item_id"] for i in self.json("GET", "/api/dashboard")[1]["items"]]
+        self.assertEqual(ids, [ITEM, OTHER])
+        self.assertEqual(self.get.calls, [])
+
+    def test_open_recent_returns_without_fetch(self):
+        c = self.db_conn()
+        add_item(c, ITEM, None, T0)
+        with c:
+            c.execute("UPDATE items SET last_attempt_at = ?", ("2026-12-13T09:15:01",))
+        status, data = self.post(f"/api/items/{ITEM}/open")
+        self.assertEqual((status, data["note"]), (200, None))
+        self.assertEqual(data["item"]["item_id"], ITEM)
+        self.assertEqual(self.get.calls, [])
+
+    def test_open_crowded(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.start(screen_wait=0.1)
+        c = self.db_conn()
+        add_item(c, ITEM, None, T0)
+        self.hold_slot()
+        status, data = self.post(f"/api/items/{ITEM}/open")
+        self.assertEqual((status, data["note"]), (200, "crowded"))
+        self.assertEqual(self.get.calls, [])
+        self.assertIsNone(get_item(c, ITEM)["last_attempt_at"])
+
+    def test_default_screen_wait_is_60(self):
+        s = make_server(self.db, 0)
+        try:
+            self.assertEqual(s.screen_wait, 60)
+            self.assertEqual(s.server_address[0], "127.0.0.1")
+        finally:
+            s.server_close()
+
+    def test_remove_then_readd_within_guard_no_fetch(self):
+        self.assertEqual(self.post("/api/items", {"item_id": ITEM})[0], 200)
+        self.assertEqual(self.post(f"/api/items/{ITEM}/remove")[0], 200)
+        status, data = self.post("/api/items", {"item_id": ITEM})
+        self.assertEqual((status, data["note"], data["item"]["status"]), (200, None, "active"))
+        self.assertEqual(self.get.calls, [ITEM])
+        self.now.t = "2026-12-13T14:45:00"
+        self.assertEqual(self.post("/api/items", {"item_id": ITEM})[0], 200)
+        self.assertEqual(self.get.calls, [ITEM, ITEM])
+
+    def test_search_codes(self):
+        status, data = self.json("GET", "/api/search?q=" + quote(" ア "), headers=TRACKER)
+        self.assertEqual(status, 400)
+        self.assertIn("error", data)
+        status, data = self.json("GET", "/api/search?q=" + quote("トリスカード"), headers=TRACKER)
+        self.assertEqual(status, 200)
+        self.assertEqual(set(data), {"candidates", "cached"})
+        self.assertFalse(data["cached"])
+        self.assertTrue(data["candidates"])
+        self.get.search_override = b"<html>"
+        with self.assertLogs("rotracker.server", level="WARNING"):
+            status, data = self.json("GET", "/api/search?q=" + quote("スカイ"), headers=TRACKER)
+        self.assertEqual(status, 502)
+        self.assertIn("error", data)
+        self.get.search_override = None
+        self.server.shutdown()
+        self.server.server_close()
+        self.start(screen_wait=0.1)
+        self.hold_slot()
+        calls = len(self.get.calls)
+        status, data = self.json("GET", "/api/search?q=" + quote("スカイ"), headers=TRACKER)
+        self.assertEqual(status, 503)
+        self.assertIn("error", data)
+        self.assertEqual(len(self.get.calls), calls)
+
+    def test_no_cors_headers(self):
+        for method, path, body, headers in (
+                ("GET", "/api/dashboard", None, {"Origin": "http://evil.example"}),
+                ("POST", "/api/items", {"item_id": ITEM}, {"Origin": "http://evil.example", **TRACKER}),
+                ("OPTIONS", "/api/items", None, {"Origin": "http://evil.example"})):
+            r, _ = self.request(method, path, body, headers)
+            self.assertFalse([h for h in r.getheaders() if h[0].lower().startswith("access-control-")])
+
+    def test_unexpected_error_is_500_without_traceback(self):
+        logger = logging.getLogger("rotracker.server")
+        with mock.patch("rotracker.server.build_dashboard", side_effect=RuntimeError("secret")), \
+                self.assertLogs(logger, level="ERROR"):
+            status, data = self.json("GET", "/api/dashboard")
+        self.assertEqual((status, data), (500, {"error": "internal"}))
+
+
+class ServeCommandTest(unittest.TestCase):
+    def test_config_error_exits_2(self):
+        from rotracker.cli import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "bad.yaml"
+            bad.write_text("items: []\n", encoding="utf-8")
+            args = ["serve", "--port", "0", "--config", str(bad), "--db", str(Path(tmp) / "m.db"),
+                    "--log-dir", str(Path(tmp) / "logs")]
+            with mock.patch("sys.stderr", io.StringIO()), \
+                    mock.patch("rotracker.cli.make_server") as ms:
+                self.assertEqual(main(args), 2)
+            ms.assert_not_called()
+            for h in list(logging.getLogger("rotracker").handlers):
+                logging.getLogger("rotracker").removeHandler(h)
+                h.close()
+
+    def test_serve_imports_and_starts(self):
+        from rotracker.cli import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "config.yaml"
+            cfg.write_text(f"items:\n  - id: {ITEM}\n", encoding="utf-8")
+            db = Path(tmp) / "m.db"
+            args = ["serve", "--port", "0", "--config", str(cfg), "--db", str(db),
+                    "--log-dir", str(Path(tmp) / "logs")]
+            with mock.patch("sys.stderr", io.StringIO()), \
+                    mock.patch("rotracker.cli.make_server") as ms:
+                ms.return_value.server_address = ("127.0.0.1", 8765)
+                self.assertEqual(main(args, _now=lambda: T0), 0)
+            ms.assert_called_once()
+            self.assertEqual((ms.call_args.args[0], ms.call_args.args[1]), (db, 0))
+            ms.return_value.serve_forever.assert_called_once()
+            ms.return_value.server_close.assert_called_once()
+            c = connect(db)
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM items").fetchone()[0], 1)
+            c.close()
+            for h in list(logging.getLogger("rotracker").handlers):
+                logging.getLogger("rotracker").removeHandler(h)
+                h.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

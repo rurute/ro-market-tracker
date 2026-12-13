@@ -82,7 +82,7 @@ def _cmd_fetch(args, get, sleep, now) -> int:
         runs = run_fetch(conn, items, get=get, sleep=sleep, now=now)
         _price_cards(conn, started, get, sleep)
         # Future: notification checks go here, using `runs` (spec「将来の通知」).
-        _write_report(conn, args.out)
+        _write_report(conn, args.out, [i.id for i in items])
     finally:
         conn.close()
     errors = sum(1 for r in runs if r.status != "ok")
@@ -90,9 +90,9 @@ def _cmd_fetch(args, get, sleep, now) -> int:
     return 1 if errors else 0
 
 
-def _write_report(conn, out: Path) -> bool:
+def _write_report(conn, out: Path, item_ids: list[int] | None) -> bool:
     try:
-        write_report(conn, out, now_jst())
+        write_report(conn, out, now_jst(), item_ids)
     except Exception:
         log.exception("report failed: %s", out)
         return False
@@ -101,9 +101,15 @@ def _write_report(conn, out: Path) -> bool:
 
 
 def _cmd_report(args) -> int:
+    try:
+        item_ids: list[int] | None = [i.id for i in load_config(args.config)]
+    except ConfigError as e:
+        # The report still helps while the config is broken: show every item in the DB.
+        log.warning("config error, showing all items: %s", e)
+        item_ids = None
     conn = connect(args.db)
     try:
-        return 0 if _write_report(conn, args.out) else 1
+        return 0 if _write_report(conn, args.out, item_ids) else 1
     finally:
         conn.close()
 

@@ -108,6 +108,38 @@ class ReportTest(unittest.TestCase):
         self.assertTrue(out.exists())
         self.assertEqual([p.name for p in out.parent.iterdir()], ["report.html"])
 
+    def test_only_configured_items_in_config_order(self):
+        load_items(self.conn, 25865, 470469)
+        data = build_report_data(self.conn, NOW, item_ids=[470469, 999])
+        self.assertEqual([i["item_id"] for i in data["items"]], [470469, 999])
+        self.assertEqual(self.item(data, 999)["name"], "ID 999")
+
+    def test_cli_report_hides_items_not_in_config(self):
+        from rotracker.cli import main
+
+        load_items(self.conn, 25865, 470469)
+        cfg = self.tmp / "only.yaml"
+        cfg.write_text("items:\n  - id: 470469\n", encoding="utf-8")
+        out = self.tmp / "only" / "report.html"
+        db_path = self.conn.execute("PRAGMA database_list").fetchone()[2]
+        self.assertEqual(main(["report", "--config", str(cfg), "--db", db_path, "--out", str(out),
+                               "--log-dir", str(self.tmp / "logs")]), 0)
+        html = out.read_text(encoding="utf-8")
+        self.assertIn("レイディアントアビスグリーブ", html)
+        self.assertNotIn("時間の宝石", html)
+
+    def test_cli_report_with_broken_config_shows_all(self):
+        from rotracker.cli import main
+
+        load_items(self.conn, 25865)
+        cfg = self.tmp / "bad.yaml"
+        cfg.write_text("items: [\n", encoding="utf-8")
+        out = self.tmp / "bad" / "report.html"
+        db_path = self.conn.execute("PRAGMA database_list").fetchone()[2]
+        self.assertEqual(main(["report", "--config", str(cfg), "--db", db_path, "--out", str(out),
+                               "--log-dir", str(self.tmp / "logs")]), 0)
+        self.assertIn("時間の宝石", out.read_text(encoding="utf-8"))
+
     def test_cli_report_and_fetch_writes_report(self):
         from rotracker.cli import main
         from tests.test_fetch import FixtureGet

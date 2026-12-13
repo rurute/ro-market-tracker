@@ -43,6 +43,7 @@ python3 -m rotracker report   # レポートだけ作り直す
 \\wsl$\Ubuntu\home\rurute\workspaces\ro-market-tracker\out\report.html
 ```
 
+- `config.yaml` にあるアイテムだけを、その順に出す。設定から外したアイテムのデータは DB に残るので、戻せば履歴も戻る（`config.yaml` が壊れているときは DB の全アイテムを出す）
 - 先頭に、アイテムごとの最終成功時刻と、直近 7 日の問題（取得失敗・欠落の可能性・境界があいまい）が出る
 - 見方を切り替えられる
   - 短期（既定）: 直近 14 日、3 日線と 7 日線

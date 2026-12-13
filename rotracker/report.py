@@ -63,13 +63,14 @@ def _item_data(conn: sqlite3.Connection, item_id: int, since: str) -> dict:
     }
 
 
-def build_report_data(conn: sqlite3.Connection, generated_at: str) -> dict:
+def build_report_data(conn: sqlite3.Connection, generated_at: str, item_ids: list[int] | None = None) -> dict:
+    """item_ids: the configured items, in config order; None shows every item in the DB."""
     since = (datetime.fromisoformat(generated_at) - timedelta(days=PROBLEM_WINDOW_DAYS)).strftime(
         "%Y-%m-%dT%H:%M:%S"
     )
     return {
         "generated_at": generated_at,
-        "items": [_item_data(conn, item_id, since) for item_id in _items(conn)],
+        "items": [_item_data(conn, item_id, since) for item_id in (item_ids if item_ids is not None else _items(conn))],
     }
 
 
@@ -108,10 +109,12 @@ def render_report(data: dict) -> str:
 """
 
 
-def write_report(conn: sqlite3.Connection, out_path: Path, generated_at: str) -> None:
+def write_report(
+    conn: sqlite3.Connection, out_path: Path, generated_at: str, item_ids: list[int] | None = None
+) -> None:
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    html = render_report(build_report_data(conn, generated_at))
+    html = render_report(build_report_data(conn, generated_at, item_ids))
     fd, tmp = tempfile.mkstemp(dir=out_path.parent, prefix=".report-", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:

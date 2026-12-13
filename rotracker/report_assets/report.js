@@ -305,6 +305,7 @@
   // ---- header and fetch status ---------------------------------------------
   function renderTop() {
     const top = document.getElementById("top");
+    const typing = document.activeElement === searchInput;
     top.textContent = "";
     const seg = el("div", { class: "seg" });
     for (const [key, v] of Object.entries(VIEWS)) {
@@ -330,6 +331,7 @@
         onclick: toggleSettings,
       }, "⚙")];
     top.append(...parts.filter((p) => p != null));
+    if (typing) searchInput.focus(); // re-adding the box blurred it (a reload may run while typing)
     renderStatusDetail(level);
   }
 
@@ -371,14 +373,8 @@
     settings.busy = false;
     if (r && r.ok) {
       settings.info = { ...settings.info, mode, autostart, warnings: (r.body && r.body.warnings) || [] };
-      const d = await api("/api/dashboard").catch(() => null);
-      if (d && d.ok) {
-        // The server hides overdue/alert in manual mode, so the items change too.
-        data = d.body;
-        models = data.items.filter((i) => !removedIds.has(i.item_id)).map((item) => buildModel(item, findModel(item.item_id)));
-        if (state.selected == null || !findModel(state.selected)) autoSelect();
-        renderAll();
-      } else {
+      // The server hides overdue/alert in manual mode, so the items change too.
+      if (!(await reload())) {
         data.fetch_mode = mode;
         renderTop();
       }
@@ -789,21 +785,63 @@
     state.selected = m ? m.item.item_id : null;
   }
 
-  async function start() {
+  // Reads /api/dashboard again and redraws, keeping the selection and each item's filters.
+  // Returns false (and changes nothing) when the server cannot be read.
+  async function reloadOnce() {
     let r = null;
     try {
       r = await api("/api/dashboard");
     } catch (e) {
       r = null;
     }
-    if (!r || !r.ok) {
-      document.getElementById("detail").append(el("p", { class: "dmsg-big err" }, "データを読み込めませんでした。サーバーが動いているか確認してください"));
-      return;
-    }
+    if (!r || !r.ok) return false;
     data = r.body;
-    models = data.items.map((item) => buildModel(item));
-    autoSelect();
+    const fresh = data.items.filter((i) => !removedIds.has(i.item_id)).map((item) => {
+      const prev = findModel(item.item_id);
+      return prev && prev.pending ? prev : buildModel(item, prev); // its own reply will replace it
+    });
+    // An item being added may not be on the server yet: keep its tile until its reply comes.
+    for (const m of models) {
+      if (m.pending && !removedIds.has(m.item.item_id) && !fresh.includes(m)) fresh.push(m);
+    }
+    models = fresh;
+    if (state.selected == null || !findModel(state.selected)) autoSelect();
     renderAll();
+    return true;
   }
+
+  // One reload at a time; a call during one runs another after it, so its caller sees fresh data.
+  let reloadRun = null;
+  let reloadAgain = false;
+  function reload() {
+    if (reloadRun) {
+      reloadAgain = true;
+      return reloadRun;
+    }
+    reloadRun = (async () => {
+      let ok = false;
+      do {
+        reloadAgain = false;
+        ok = await reloadOnce();
+      } while (reloadAgain);
+      return ok;
+    })().finally(() => { reloadRun = null; });
+    return reloadRun;
+  }
+
+  const RELOAD_EVERY_MS = 5 * 60 * 1000;
+  const visible = () => document.visibilityState === "visible";
+
+  async function start() {
+    if (!(await reload())) {
+      document.getElementById("detail").append(el("p", { class: "dmsg-big err" }, "データを読み込めませんでした。サーバーが動いているか確認してください"));
+    }
+  }
+  // The app window lives for days and is often only hidden: read the data again whenever it is
+  // looked at, and every few minutes while it is visible. A failed first load recovers the same way.
+  window.addEventListener("focus", () => reload());
+  document.addEventListener("visibilitychange", () => { if (visible()) reload(); });
+  setInterval(() => { if (visible()) reload(); }, RELOAD_EVERY_MS);
+  window.roReload = () => { reload(); }; // called by the app after it shows the window
   start();
 })();

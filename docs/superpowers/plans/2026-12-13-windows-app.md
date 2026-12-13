@@ -116,7 +116,7 @@
   - `test_no_stream_handler_without_stderr`: `mock.patch("sys.stderr", None)` で `setup_logging`。handler が 1 つだけであること
   - `test_config_module_does_not_import_yaml`: `sys.modules` から `yaml` と `rotracker.config` を外し、`builtins.__import__` を差し替えて `yaml` の import を ImportError にする。その状態で `importlib.import_module("rotracker.config")` が通ること。全体を `mock.patch.dict(sys.modules)` で包み、テストの後で元の `rotracker.config`（と `ConfigError`）が戻るようにする
 - [ ] **Step 2: 失敗を確かめる** — Run: `python3 -m unittest tests.test_paths tests.test_logsetup -v` / Expected: ImportError で FAIL。
-- [ ] **Step 3: 実装する**。`cli.py` は `logsetup.setup_logging(args.log_dir, _today)` を呼ぶ形に変える（`_today` は関数のまま渡す）。
+- [ ] **Step 3: 実装する**。`cli.py` は `from rotracker.logsetup import setup_logging` として `setup_logging(args.log_dir, _today)` を呼ぶ（`_today` は関数のまま渡す。Task 8 のテストが `rotracker.cli.setup_logging` を差し替えるため、この import の形にする）。
 - [ ] **Step 4: 通ることを確かめる** — Run: `python3 -m unittest discover -s tests -v` / Expected: 全件 PASS。
 - [ ] **Step 5: Commit** — `git commit -m "feat: version, app paths, daily log file, lazy yaml import"`
 
@@ -245,7 +245,7 @@
     - `start()`: 動いている（止められていない）ループがあれば何もしない。無ければ、自分専用の停止の Event を持つ新しい daemon スレッドを始める（`stop()` の後の `start()` でも、必ず新しいスレッドで始まる）
     - `stop()`: 今のスレッドの Event を立てて、待たずに戻る。走っている回は最後まで終える。次の回は始めない
     - `run_now() -> bool`: 走っていなければ、新しい短命の daemon スレッドで 1 回走らせて True。走っていれば False（呼んだスレッド、たとえば pystray のメニューのスレッドでは走らせない）
-    - 回を走らせるのは、ループのどのスレッドでも `run_now` でも、1 つの共有の `threading.Lock` を `acquire(blocking=False)` で取れたときだけ。取れなければその回は見送る（止めた古いループの回と、新しいループの回が重ならない）
+    - 回を走らせるのは、ループのどのスレッドでも `run_now` でも、1 つの共有の `threading.Lock` を `acquire(blocking=False)` で取れたときだけ。取れなければその回は見送り、ループは次の `interval` を待つ（止めた古いループの回と、新しいループの回が重ならない）
     - `running: bool`
     - 回の開始の間隔は、前の回の開始から `interval` 秒。前の回が終わっていなければ見送る
     - `run_once` の例外はログに書いて続ける
@@ -255,7 +255,7 @@
   - `test_first_run_after_delay_then_interval`: `first_delay=0.05, interval=0.1`、0.35 秒で止める。回数が 3〜4
   - `test_stop_returns_while_run_blocked`: `run_once` が Event を待って止まっている状態で `stop()` が 0.1 秒以内に戻る。Event を放すと、その回は終わる。その後は増えない
   - `test_run_now_skips_when_running`
-  - `test_restart_after_stop_while_running`: 回が止まっている間に `stop()` → `start()`（`first_delay` は小さく）。古い回を放す前は新しい回が始まらず（同時に走った最大数が 1）、放した後は新しいループが回る
+  - `test_restart_after_stop_while_running`: `first_delay=0.01, interval=0.05` で、回が止まっている間に `stop()` → `start()`。古い回を放す前は新しい回が始まらず（同時に走った最大数が 1）、放した後は新しいループが回る
   - `test_exception_does_not_kill_loop`
   - `tests/test_jobs.py` の `test_run_job_logged_exit_codes`: 今の `_cmd_fetch` のテストと同じ fixture で、成功 0・失敗 1。`run_start` を渡したときは、`job_runs.started_at` がその値になる
 - [ ] **Step 2: 失敗を確かめる** — Run: `python3 -m unittest tests.test_jobloop tests.test_jobs -v` / Expected: 新しいテストが FAIL。
@@ -366,7 +366,7 @@
       - 窓の大きさの保存は `app.py` の側で行う
       - mode が `tray` で `self.quitting` が False なら、`window.hide()` して True
       - そうでなければ False
-    - `quit()`: `self.quitting = True` → `window` があれば `window.destroy()`。`window` が None（窓を作る前）なら印だけ立てる。`app.py` は窓を作った直後に `quitting` を見て、立っていれば `destroy()` する
+    - `quit()`: `self.quitting = True` → `window` があれば `window.destroy()`。`window` が None（窓を作る前）なら印だけ立てる。`app.py` は窓の口を入れた後に `quitting` を見て、立っていれば `webview.start()` を呼ばずに後始末へ進む（`start()` の前に `destroy()` を呼ばない）
     - `show`（hooks とトレイの「開く」）も、`window` が None なら何もしない
     - `shutdown()`: `loop.stop()`、tray があれば `stop()`、`app.json` を消す（無くてもよい）
   - `write_app_json(path: Path, port: int, pid: int) -> None`（原子的な置き換え）
@@ -452,7 +452,7 @@
 - Consumes: Task 1〜6 のすべて
 - Produces:
   - `app.run(minimized: bool, paths: AppPaths) -> int`（Windows だけ）。流れは次のとおり
-    1. `launched_from_temp(sys.executable, os.environ)` → ダイアログ（`ctypes.windll.user32.MessageBoxW`、題名「RO 相場トラッカー」）を出して 1 を返す
+    1. `launched_from_temp(sys.executable, os.environ, longpath=_long_path)` → ダイアログ（`_long_path(p)` は `app.py` の中の、`kernel32.GetLongPathNameW` を包んだ関数。失敗したら `p` をそのまま返す）（`ctypes.windll.user32.MessageBoxW`、題名「RO 相場トラッカー」）を出して 1 を返す
     2. `kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)` で `CreateMutexW(None, False, "Local\\ROMarketTracker")` を呼ぶ。`ctypes.get_last_error() == 183` なら、`app.json` の PID に `user32.AllowSetForegroundWindow(pid)` を呼んでから（相手が前面に出られるように）、`notify_existing` で相手の窓を前に出させて 0 を返す。届かなければ「すでに起動しています」のダイアログを出して 1 を返す。mutex の handle は `finally` まで変数に持っておく
     3. `paths.data_dir.mkdir(parents=True, exist_ok=True)` → `AppController` を作る（`OsBackend()`、`exe=sys.executable`、`open_dir=os.startfile`）
        - JobLoop の `run_once` は `jobs.run_job_logged(paths.db, get=http_get, sleep=time.sleep, now=now_jst)`
@@ -464,14 +464,14 @@
     6. `webview.create_window("RO 相場トラッカー", f"http://127.0.0.1:{port}/", width, height, hidden=not show)`（大きさは `settings.window_size`）
        - 窓の大きさは `events.resized`（引数の幅と高さ）で変数に覚えておく
        - `events.closing` のハンドラは、窓のメソッドもプロパティも触らない（WinForms では GUI のスレッドがハンドラの終わりを待つので、中から `hide()` や `width` を呼ぶと固まる）。ハンドラでは、覚えた大きさで `store.update(window_size=...)` と `controller.on_closing()` だけを呼ぶ。`on_closing` の中の `window.hide()` は、`app.py` の窓の口で短命のスレッドに投げる。取り消すときは、pywebview の決まりどおり False を返す（版ごとの書き方は、実装するときに pywebview の文書で確かめる）
-       - `controller.window` に、`show`（`window.show()` と `window.restore()`）・`hide`（短命のスレッドで `window.hide()`）・`destroy` を包んだ口を入れる。入れた直後に `controller.quitting` が立っていれば `destroy()` する
+       - `controller.window` に、`show`（`window.show()` と `window.restore()`）・`hide`（短命のスレッドで `window.hide()`）・`destroy` を包んだ口を入れる。入れた後に `controller.quitting` が立っていれば、`webview.start()` を呼ばずに `finally` へ進んで 0 を返す（pywebview の `destroy` などは窓が出るまで最長 15 秒待って例外を投げるので、`start()` の前には呼ばない）
     7. `webview.start(gui="edgechromium")` を try で囲む。例外が出たらログを書き、WebView2 のダイアログを出して 1 を返す
     8. 最後に `finally` で `controller.shutdown()`、`server.shutdown()`、mutex の `CloseHandle`
   - `cli`
     - サブコマンドは必須でなくする。引数なし、または `--minimized` だけなら、アプリとして起動する
     - アプリとしての起動のとき
       - `is_frozen()` でなければ（WSL でも、Windows の Python で `py -m rotracker` と動かしても）、「アプリはビルドした .exe でだけ動きます。開発では serve を使ってください」を stderr に出して 2 を返す。理由: ソースから動かすと `sys.executable` が `python.exe` になり、それをタスクやスタートアップに登録し、WSL のタスクも消してしまうため
-      - frozen なら `logsetup.setup_logging(paths.log_dir, _today)` の後、`from rotracker.app import run` を関数の中で import して呼ぶ
+      - frozen なら `setup_logging(paths.log_dir, _today)` の後、`from rotracker.app import run` を関数の中で import して呼ぶ
     - `--db` と `--log-dir` は、今までどおり `fetch` と `serve` のサブコマンドにだけある（アプリとしての起動では使わない。spec §3 の「.exe でも効く」は、`ROMarketTracker.exe fetch --db ...` の意味）
     - `fetch` と `serve` の `--db` と `--log-dir` の既定は、`paths.app_paths()` から取る
     - `is_frozen()` のときは `_import_config` を呼ばない（`fetch` と `serve` のどちらでも）
@@ -528,7 +528,7 @@
   2. `py -3.12 -m venv .venv`、`pip install -r requirements-windows.txt`
   3. `python packaging/make_icon.py`、`python packaging/version_info.py`
   4. `pyinstaller packaging/rotracker.spec --noconfirm`
-  5. `dist\ROMarketTracker\` に `はじめに.txt` をコピーする。`dist\ROMarketTracker\LICENSES\` に、同梱するもののライセンス文を集める（ユーザーの決定）: Python（`sys.base_prefix` の `LICENSE.txt`）、venv の中の各パッケージの `*.dist-info/LICENSE*`（pywebview・pystray・Pillow・tzdata・pythonnet・clr_loader・proxy_tools・bottle など、`pip list` の全部。PyInstaller の bootloader の例外条項のための PyInstaller の COPYING も）、Chart.js の MIT の文。`packaging/collect_licenses.py` が `<パッケージ名>.txt` の名前で書き出し、ライセンス文が見つからなかったパッケージの名前を出力して、1 つでもあれば失敗する
+  5. `dist\ROMarketTracker\` に `はじめに.txt` をコピーする。`dist\ROMarketTracker\LICENSES\` に、同梱するもののライセンス文を集める（ユーザーの決定）: Python（`sys.base_prefix` の `LICENSE.txt`）、同梱するパッケージ（`requirements-windows.txt` の実行時のもの＝pywebview・pystray・Pillow・tzdata と、`importlib.metadata` の `requires` をたどった依存。pyinstaller・pyinstaller-hooks-contrib・altgraph・pefile・pip・setuptools・packaging などのビルド専用は明示して除く）の `*.dist-info/` の `LICENSE*`・`LICENCE*`・`COPYING*`・`NOTICE*` と `licenses/**`、PyInstaller の `COPYING.txt`（bootloader の例外条項のため）、Chart.js の MIT の文。`packaging/collect_licenses.py` が `<パッケージ名>.txt` の名前で書き出し、同梱するパッケージでライセンス文が見つからなかったものの名前を出力して、1 つでもあれば失敗する
   6. `Compress-Archive` で `dist\ROMarketTracker-<版>.zip` を作る（版は `python -c "import rotracker; print(rotracker.__version__)"` で取る）
   7. zip をリポジトリの `dist\` にコピーする（`dist/` は `.gitignore` に足す）
   - WSL からは `powershell.exe -ExecutionPolicy Bypass -File scripts/build-windows.ps1` で呼ぶ
@@ -580,3 +580,5 @@
   - `run_job_logged` の置き場所と時計
   - `--db` の範囲と手動のときの表示
 - 1 回目の H 1 件・S 1 件はユーザーが決めた: バッテリーでも取得する／zip にライセンス文（`LICENSES\`）を入れる。
+- 2 回目（HEAD fc9a0e9）: CHANGES_REQUESTED。D 5 件（窓の前の終了で `destroy` を呼ばない、`longpath` の渡し忘れ、ループの再開のテストの値、`setup_logging` の import の形、ライセンスの集め方）を直した。指摘はどれも 1〜2 文の直しで、設計の変更は無いため、再レビューは行わずここで打ち切った。
+- 残る限界: pywebview の `destroy` の待ちの挙動はレビュー役の記憶によるもので、確かめていない（Task 8 で pywebview の文書と実物で確かめる）。Windows でしか確かめられないものは Task 9 の手での確認に回した。

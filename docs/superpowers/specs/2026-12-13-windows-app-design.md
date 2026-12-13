@@ -53,7 +53,7 @@
   - `fetch`: 1 回分の取得をして終わる（タスクスケジューラから呼ぶ）。窓は出ない。
 - 署名はしない。初回は SmartScreen の「PC を保護しました」→「詳細情報」→「実行」が要る。これを配布物に同梱する `はじめに.txt` に書く。
 - 同梱するもの: Python 本体、`tzdata`（Windows には `zoneinfo` 用のデータが無いため。無いと `Asia/Tokyo` が読めずに落ちる）、`report_assets`、Chart.js（`chart.umd.min.js`、版は今の 4.6.3 に固定）、アイコン。
-- PyYAML と `config.yaml` の取り込みは .exe では使わない（引数を渡さないので読まない）。WSL の開発用には残す。
+- `config.yaml` の取り込みは、.exe ではアプリも `fetch` も**行わない**（`_import_config` を呼ばない。タスクスケジューラの作業フォルダは System32 なので、相対パスの既定を読ませない）。WSL の開発用には残す。`config.py` の `import yaml` は関数の中へ移し（遅延 import）、PyYAML は .exe に同梱しない。
 - WebView2 ランタイムは Windows 10/11 にほぼ入っている前提。無いときは pywebview の起動エラーを捕まえ、「WebView2 ランタイムを入れてください」と配布元の URL を出すダイアログを出して終わる。※ Claude の判断。
 
 ### 2. ビルド
@@ -71,9 +71,13 @@
 
 ### 4. 今の DB の引き継ぎ（自分用）
 
-- 手順を README に書く: WSL の `data/market.db` を `%LOCALAPPDATA%\ROMarketTracker\market.db` にコピーしてからアプリを開く（アプリが開いていない状態で）。WAL の残りを避けるため、コピー前に WSL のサーバーと取得を止める。
+- 手順を README に書く:
+  1. WSL のタスクを止める: `schtasks /Change /TN "RO market tracker" /DISABLE`（動いている取得があれば終わるのを待つ）。
+  2. WSL の `serve` を止める。アプリを一度開いていたら、トレイの「終了」で終える（`tray` では窓を閉じても終わらない）。
+  3. WSL で `sqlite3 data/market.db ".backup '/mnt/c/Users/<名前>/AppData/Local/ROMarketTracker/market.db'"` でコピーする（WAL の中身ごと一つのファイルになる）。
+  4. アプリを開く。
 - 前の版の DB を開いたときに列を足す今の仕組みがそのまま効く。
-- 今の WSL のタスク（`RO market tracker`）は、アプリの初回の起動で、モードが `scheduler` なら .exe を呼ぶものに置き換わり、ほかのモードなら消える（下の 5）。README には、念のためコピーの前に WSL のサーバーを止めることだけを書く（タスクは止めなくてよい。コピーの最中に取得が走らないよう、毎時の 0 分台を避けてコピーする、と添える）。
+- 今の WSL のタスク（`RO market tracker`）は、アプリの初回の起動で、モードが `scheduler` なら .exe を呼ぶものに置き換わり、ほかのモードなら消える（下の 5）。
 
 ### 5. 常駐の仕方（取得のモード）
 
@@ -89,7 +93,7 @@
 - **起動のたびに**、登録を今のモードに合わせ直す（両方向）:
   - 今のモードに要る登録が無い、または今の .exe の場所を指していなければ、登録し直す（フォルダを移した、新しい版に入れ替えた、に備える）。
   - 今のモードに要らない登録（タスク `RO market tracker`、スタートアップの値 `ROMarketTracker`）があれば消す。**中身が何を指していても**（WSL を呼ぶ前のタスクでも）消す。理由: DB が 2 つあると順番札（DB の中の行）も 2 つになり、互いを止めないので、同じアイテムを公式に二重に問い合わせてしまう。同じ名前のタスクはこのツールのものだけ、という前提で決めた。※ Claude の判断（builder check の問い 2）。
-- タスクの登録・削除は `schtasks.exe` を呼ぶ（PowerShell を経由しない。実行ポリシーの影響を受けないため）。※ Claude の判断。スタートアップは `winreg`。
+- タスクの登録・削除は `schtasks.exe` を呼ぶ（PowerShell を経由しない。実行ポリシーの影響を受けないため）。※ Claude の判断。登録は `schtasks /Create /TN "RO market tracker" /XML <file> /F`。コマンドの引数では「取り逃した回を後で実行」「多重起動しない」「30 分で打ち切り」を指定できず、`/TR` は 261 文字の制限と、空白や日本語を含むパスの引用が危ういため。XML はコードで作り、UTF-16 LE（BOM 付き）で一時ファイルに書く: 1 時間ごとの繰り返しのトリガー、`StartWhenAvailable=true`、`MultipleInstancesPolicy=IgnoreNew`、`ExecutionTimeLimit=PT30M`、`LogonType=InteractiveToken`、`RunLevel=LeastPrivilege`、実行するのは `<exe>` と引数 `fetch`。登録先の確認は `schtasks /Query /TN ... /XML` の `<Command>` を見る。スタートアップは `winreg`。
 - `manual` も、窓を開いている間は `run_job` を回す。理由: カード除外価格（`price_pending_cards`）と 60 日の自動停止（`pause_stale`）は `run_job` の中でしか行われず、開く・追加（`attempt_item`）では行われない。回さないと、手動の人のカード付きの取引がずっと `pending` のままになり、「計算を変えない」に反する。最初の会話で「手動だけ: アプリを開いている間だけ取得する」と説明した意味とも合う。※ Claude の判断（builder check の問い 1）。
 - アプリの中の定期取得（`tray`、`manual` の窓が開いている間）: 起動して 1 分後に 1 回、その後は前の回の開始から 1 時間ごと。前の回が終わっていなければ次は見送る。`run_job` の記録（`job_runs`）は `fetch` と同じに残すので、画面の「取得の状態」はそのまま意味を持つ。
 - 1 台で二つのモードが同時に動かないように、モードの切り替えで前のモードの登録を消す。それでも重なったとき（たとえば切り替え直後）は、今の順番札と 2 時間 45 分の決まりで、問い合わせは増えない。
@@ -101,24 +105,40 @@
   - PC の起動時に開く（`tray` のときだけ選べる）。
   - データの場所（`%LOCALAPPDATA%\ROMarketTracker`）を開くボタン（エクスプローラーで開く）。
   - 版（例 `v0.1.0`）。
-- 設定は API で読み書きする: `GET /api/settings`、`POST /api/settings`（今の操作系 API と同じく、専用ヘッダー必須）。登録の失敗（schtasks のエラーなど）は、パネルに赤で出し、`settings.json` は変えない。
+- 設定は API で読み書きする: `GET /api/settings`、`POST /api/settings`（今の操作系 API と同じく、専用ヘッダー必須）。
+- **切り替えの手順**: (1) 新しいモードに要る登録をする → (2) 古いモードの要らない登録を消す → (3) `settings.json` を書く → (4) 動いているアプリに反映する（アプリの中の定期取得を始める／止める、窓を閉じたときの動きを変える）。(1)〜(3) のどこかで失敗したら、その回に足した登録を取り消し、パネルに赤でエラーを出す（`settings.json` は前のまま）。取り消しにも失敗したら、その旨も出す（次の起動の合わせ直しで揃う）。
+- `settings.json` は、設定の保存と窓の大きさの保存が別のスレッドから書くので、ロックをかけ、一時ファイルに書いて `os.replace` で置き換える。壊れていれば既定の値で始め、壊れたファイルは `settings.json.bad` に退避する。
 - WSL の開発サーバー（`python -m rotracker serve`）ではモードの切り替えは出さない（`GET /api/settings` が `available: false` を返し、⚙ には版だけ出す）。
 - **取得の状態の表示**:
   - `manual` のとき、`fetch` が 2 時間を超えて動いていないことを赤（`job_stale`）にしない。代わりにヘッダーに灰色で「定期取得: アプリを開いている間だけ」と出す。アイテムごとの遅れ（`item_overdue`）による警告も `manual` では出さない（取得の失敗と取りこぼしの判定は今のまま出す）。閉じていた間の分は、開いて 1 分後の回で取り戻す。
   - 「3 時間ごとのままかもしれません」のヒントは、`scheduler` のときだけ出し、文言を「設定で、タスクスケジューラを選び直してください」に変える。
-- 画面の文言・計算・グラフは変えない。Chart.js は `/assets/chart.umd.min.js` から読む（WSL の開発でも同梱のものを使う）。
+- ここに書いたもののほかは、画面の文言・計算・グラフを変えない。Chart.js は `/assets/chart.umd.min.js` から読む（WSL の開発でも同梱のものを使う。`index.html` の CDN の `<script>` と SRI はやめる）。
+- `/api/dashboard` の応答と、`item_payload` を返す応答（開く・追加の POST も）に `fetch_mode`（`tray` / `scheduler` / `manual`、WSL の開発では `null` ＝今のまま）を足す。`job_stale` と `item_overdue`（とそれを使う `item_alert`）の抑止は、サーバー側でこの値を見て行う。
+- データの場所を開くボタンは `POST /api/app/open-data-dir`（専用ヘッダー必須、`os.startfile` で開く）。WSL の開発では `available: false`。
 
 ### 7. アプリの起動の流れ
 
 - サーバーは今の `make_server` を、`127.0.0.1` の **空いているポート**（ポート 0）で立てる。※ Claude の判断: 友人の PC で 8765 がふさがっていても動くように。
 - **1 台で 1 つ**: 起動時に `%LOCALAPPDATA%\ROMarketTracker\app.json`（ポートと PID）を見る。その相手が応答すれば（`POST /api/app/show`、専用ヘッダー必須）、既存の窓を前に出させて自分は終わる。応答しなければ自分が起動して `app.json` を書く。
-- `--minimized`（スタートアップから）のときは窓を出さずトレイだけ。
+- pywebview と pystray のスレッド:
+  - `webview.start()` はメインスレッドで呼ぶ。エンジンは `gui='edgechromium'` に固定する（WebView2 が無いときに別のエンジンへ落ちず、上の 1 のエラーになるように）。
+  - サーバーとアプリの中の定期取得は別のスレッド。pystray は `run_detached()` で動かす。
+  - `tray` で窓を閉じたときは、`events.closing` で閉じるのを取り消して `window.hide()` する（窓を壊すと `start()` が戻り、開き直せなくなる）。トレイの「開く」と `/api/app/show` は `window.show()` と前面化。
+  - トレイの「終了」は `window.destroy()` → `start()` が戻ったら、トレイ・サーバーを止めて終わる。
+  - `--minimized`（スタートアップから）のときは窓を `hidden=True` で作る（`start()` には窓が 1 つ要る）。トレイだけが見える。
 - 窓の題名は「RO 相場トラッカー」、大きさは前回のものを `settings.json` に覚える。※ Claude の判断。
 - 終了時は取得中なら終わるのを待たずに止める（順番札はリース切れで外れる。今の仕組み）。
 
 ### 8. コードの分け方
 
-- 今の `rotracker/` は変えずに使う（サーバー、取得、DB）。足すのは:
+- 取得・DB・計算の中身（`acquire` `api` `cards` `db` `fetch` `items` `normalize` `schedule` `search` `slot` `aggregate.js`）は変えない。変えるもの:
+  - `cli.py`: 引数なし（.exe のアプリ）と `--minimized` を受ける（サブコマンドの `required=True` をやめる）。DB・ログの既定を `paths.py` から取る。.exe では `_import_config` を呼ばない。
+  - `config.py`: `import yaml` を関数の中へ。
+  - `server.py`: `chart.umd.min.js` の配信、`/api/settings`、`/api/app/show`、`/api/app/open-data-dir`。アプリの層からの呼び出し先（窓を出す、データの場所を開く、モードの変更）は `make_server` に関数として渡す（無ければ `available: false`）。
+  - `dashboard.py`: `fetch_mode` を受け取り、応答に入れ、`manual` では `job_stale`・`item_overdue` を立てない。`schedule_hint` は `scheduler` か開発（`null`）のときだけ。
+  - `index.html`・`report.js`・`report.css`: Chart.js の読み先、⚙ と設定パネル、「定期取得: アプリを開いている間だけ」の表示、ヒントの文言（開発では今の文言のまま）。
+  - README。
+- 足すもの:
   - `rotracker/paths.py`: .exe か開発かで、DB・ログ・設定の場所を決める。
   - `rotracker/settings.py`: `settings.json` の読み書き。
   - `rotracker/winreg_tasks.py`（名前は builder に任せる）: タスクとスタートアップの登録・削除・確認。Windows 以外では何もしないか、テスト用の偽物を差す。
@@ -143,3 +163,4 @@
 このプロジェクトでは、spec のレビューを Codex ではなく、新しく起動した別の Claude のエージェントで行う（ユーザーの指示、2026-12-13）。分類は D（欠陥）・S（範囲外の提案）・H（ユーザーの判断が要る）。
 
 - 作り手の目での確認（builder check）: 問い 2 件（`manual` でのカード除外価格と自動停止、起動時に要らない登録と WSL のタスクを消すか）。どちらも Claude の判断で決めて反映した（5 の該当箇所）。
+- 1 回目（HEAD 642aedb）: CHANGES_REQUESTED。D 7 件（schtasks の XML 登録、変える既存ファイルの一覧と `fetch_mode`、yaml の import と config の読み込み、pywebview・pystray のスレッドと閉じ方、切り替えの手順と失敗時の取り消し・`settings.json` の同時書き込み、データの場所を開く API、引き継ぎの手順）を直した。

@@ -44,7 +44,6 @@ test("hoursSince and staleness", () => {
   const now = Date.parse("2026-12-13T20:00:00");
   assert.equal(A.hoursSince(now, "2026-12-13T12:00:00"), 8);
   assert.equal(A.hoursSince(now, null), Infinity);
-  assert.equal(A.STALE_HOURS, 7);
 });
 
 test("quantile linear interpolation", () => {

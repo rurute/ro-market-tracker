@@ -267,16 +267,13 @@
     return parts.length ? parts.join("・") : "すべて";
   }
 
-  // A run is every 3 hours; more than about two missed runs means collection has stopped.
-  const STALE_HOURS = 7;
-
   function hoursSince(nowMs, iso) {
     if (!iso) return Infinity;
     return (nowMs - Date.parse(iso)) / 3600000;
   }
 
   const api = {
-    I, filterTrades, dailyStats, hoursSince, STALE_HOURS, linePrice, quantile, dateRange, addDays,
+    I, filterTrades, dailyStats, hoursSince, linePrice, quantile, dateRange, addDays,
     rollingMedian, rollingBand, trendChange, bandPosition, axisRange, topCombos, summarize,
     compactNumber, axisTickFormatter, selectionLabel,
   };

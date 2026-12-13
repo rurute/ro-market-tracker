@@ -1,0 +1,88 @@
+"""Dashboard data: per-item trades and problems plus job and item status."""
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime, timedelta
+
+from rotracker.items import ItemNotFound, get_item, list_items
+from rotracker.schedule import item_alert, item_overdue, job_stale, three_hour_schedule_suspected
+
+PROBLEM_WINDOW_DAYS = 7
+
+
+def item_payload(conn: sqlite3.Connection, item_id: int, now: str) -> dict:
+    row = get_item(conn, item_id)
+    if row is None:
+        raise ItemNotFound(item_id)
+    since = (datetime.fromisoformat(now) - timedelta(days=PROBLEM_WINDOW_DAYS)).strftime("%Y-%m-%dT%H:%M:%S")
+    name = row["name"]
+    if not name:
+        name_row = conn.execute(
+            "SELECT item_name FROM trades WHERE item_id = ? AND item_name IS NOT NULL "
+            "ORDER BY log_date DESC, id DESC LIMIT 1",
+            (item_id,),
+        ).fetchone()
+        name = name_row[0] if name_row else f"ID {item_id}"
+    trades = [
+        list(r)
+        for r in conn.execute(
+            "SELECT log_date, unit_price, item_count, refining_level, has_card, has_enchant, grade_level, "
+            "adjusted_unit_price, card_status "
+            "FROM trades WHERE item_id = ? ORDER BY log_date, id",
+            (item_id,),
+        )
+    ]
+    last_success = conn.execute(
+        "SELECT MAX(run_started_at) FROM fetch_runs WHERE item_id = ? AND status = 'ok'", (item_id,)
+    ).fetchone()[0]
+    last = conn.execute(
+        "SELECT status FROM fetch_runs WHERE item_id = ? ORDER BY run_started_at DESC, id DESC LIMIT 1",
+        (item_id,),
+    ).fetchone()
+    problems = []
+    for r in conn.execute(
+        "SELECT run_started_at, status, gap, error, received FROM fetch_runs "
+        "WHERE item_id = ? AND run_started_at >= ? AND (status != 'ok' OR gap != 'none') "
+        "ORDER BY run_started_at DESC, id DESC",
+        (item_id, since),
+    ):
+        if r["status"] != "ok":
+            problems.append({"at": r["run_started_at"], "kind": "error", "detail": r["error"] or ""})
+        else:
+            problems.append({"at": r["run_started_at"], "kind": r["gap"], "detail": f"received {r['received']}"})
+    overdue = item_overdue(
+        row["last_success_at"], row["interval_hours"], row["added_at"], row["resumed_at"], now)
+    alert = item_alert(
+        row["status"], row["last_attempt_ok"], row["last_attempt_at"], row["resumed_at"], overdue)
+    return {
+        "item_id": item_id,
+        "name": name,
+        "trades": trades,
+        "last_success_at": last_success,
+        "last_status": last[0] if last else None,
+        "problems": problems,
+        "status": row["status"],
+        "paused_at": row["paused_at"],
+        "overdue": overdue,
+        "alert": alert,
+    }
+
+
+def _job_last_run_at(conn: sqlite3.Connection) -> str | None:
+    row = conn.execute("SELECT started_at FROM job_runs ORDER BY started_at DESC, id DESC LIMIT 1").fetchone()
+    if row:
+        return row[0]
+    return conn.execute("SELECT MAX(run_started_at) FROM fetch_runs WHERE source = 'job'").fetchone()[0]
+
+
+def build_dashboard(conn: sqlite3.Connection, now: str) -> dict:
+    job_last = _job_last_run_at(conn)
+    starts = [r[0] for r in conn.execute(
+        "SELECT started_at FROM job_runs ORDER BY started_at DESC, id DESC LIMIT 3")]
+    return {
+        "generated_at": now,
+        "job_last_run_at": job_last,
+        "job_stale": job_stale(job_last, now),
+        "schedule_hint": three_hour_schedule_suspected(starts),
+        "items": [item_payload(conn, r["item_id"], now) for r in list_items(conn)],
+    }

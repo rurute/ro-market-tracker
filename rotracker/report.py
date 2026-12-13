@@ -29,7 +29,8 @@ def _item_data(conn: sqlite3.Connection, item_id: int, since: str) -> dict:
     trades = [
         list(r)
         for r in conn.execute(
-            "SELECT log_date, unit_price, item_count, refining_level, card_flag, grade_level "
+            "SELECT log_date, unit_price, item_count, refining_level, has_card, has_enchant, grade_level, "
+            "adjusted_unit_price, card_status "
             "FROM trades WHERE item_id = ? ORDER BY log_date, id",
             (item_id,),
         )

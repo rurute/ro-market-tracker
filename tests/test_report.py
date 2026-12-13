@@ -50,11 +50,19 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(len(gem["trades"]), 1000)
         dates = [t[0] for t in gem["trades"]]
         self.assertEqual(dates, sorted(dates))
-        self.assertEqual(gem["trades"][-1], ["2026-12-13T10:55:39", 630000.0, 20, 0, 0, 0])
+        self.assertEqual(gem["trades"][-1], ["2026-12-13T10:55:39", 630000.0, 20, 0, 0, 0, 0, None, "none"])
         self.assertEqual(gem["last_status"], "ok")
         self.assertEqual(gem["last_success_at"], "2026-12-13T11:00:00")
         self.assertEqual([p["kind"] for p in gem["problems"]], ["possible_gap"])
         self.assertEqual(len(self.item(data, 470469)["trades"]), 1000)
+
+    def test_trade_tuple_has_adjusted_price(self):
+        load_items(self.conn, 470469)
+        self.conn.execute("UPDATE trades SET card_status = 'ok', adjusted_unit_price = 800.0 WHERE card1 = 'トリスカード'")
+        self.conn.commit()
+        trades = self.item(build_report_data(self.conn, NOW), 470469)["trades"]
+        row = next(t for t in trades if t[8] == "ok")
+        self.assertEqual((row[4], row[7]), (1, 800.0))
 
     def test_item_with_runs_but_no_trades(self):
         record_run(self.conn, run("2026-12-13T11:00:00", 999, status="error", error="boom"))

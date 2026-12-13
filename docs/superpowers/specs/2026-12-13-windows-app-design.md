@@ -51,6 +51,9 @@
 - 中の .exe は 1 本、**コンソールなし**（windowed）。サブコマンドで役割を変える:
   - 引数なし: アプリ（窓とサーバー、モードによってはトレイ）。
   - `fetch`: 1 回分の取得をして終わる（タスクスケジューラから呼ぶ）。窓は出ない。
+- 配り方: zip は Google Drive などに置き、そのリンクを Discord に貼る（ユーザーの決定。Discord の無料のアップロード上限 10 MB を超えるため）。
+- zip の中から直接 .exe を開いた（パスが `%TEMP%` の下）ときは、「zip を展開してから開いてください」とダイアログを出して終わる（一時フォルダを登録させないため）。
+- .exe に Windows の版情報（プロパティの「詳細」に出るもの）を `__version__` から入れる（次の回の更新の確認で使う）。
 - 署名はしない。初回は SmartScreen の「PC を保護しました」→「詳細情報」→「実行」が要る。これを配布物に同梱する `はじめに.txt` に書く。
 - 同梱するもの: Python 本体、`tzdata`（Windows には `zoneinfo` 用のデータが無いため。無いと `Asia/Tokyo` が読めずに落ちる）、`report_assets`、Chart.js（`chart.umd.min.js`、版は今の 4.6.3 に固定）、アイコン。
 - `config.yaml` の取り込みは、.exe ではアプリも `fetch` も**行わない**（`_import_config` を呼ばない。タスクスケジューラの作業フォルダは System32 なので、相対パスの既定を読ませない）。WSL の開発用には残す。`config.py` の `import yaml` は関数の中へ移し（遅延 import）、PyYAML は .exe に同梱しない。
@@ -92,7 +95,7 @@
 - **モードを切り替えたとき**、アプリは選んだモードに要る登録をし、要らない登録（タスク、スタートアップ）を消す。`manual` にすれば全部消える。これが今回の「外す手段」になる（インストーラが無いため）。`はじめに.txt` に「使うのをやめるときは、手動だけにしてからフォルダを消す」と書く。
 - **起動のたびに**、登録を今のモードに合わせ直す（両方向）:
   - 今のモードに要る登録が無い、または今の .exe の場所を指していなければ、登録し直す（フォルダを移した、新しい版に入れ替えた、に備える）。
-  - 今のモードに要らない登録（タスク `RO market tracker`、スタートアップの値 `ROMarketTracker`）があれば消す。**中身が何を指していても**（WSL を呼ぶ前のタスクでも）消す。理由: DB が 2 つあると順番札（DB の中の行）も 2 つになり、互いを止めないので、同じアイテムを公式に二重に問い合わせてしまう。同じ名前のタスクはこのツールのものだけ、という前提で決めた。※ Claude の判断（builder check の問い 2）。
+  - 今のモードに要らない登録（タスク `RO market tracker`、スタートアップの値 `ROMarketTracker`）があれば消す。**中身が何を指していても**（WSL を呼ぶ前のタスクでも）消す。理由: DB が 2 つあると順番札（DB の中の行）も 2 つになり、互いを止めないので、同じアイテムを公式に二重に問い合わせてしまう。同じ名前のタスクはこのツールのものだけ、という前提で決めた。開発用の PC で試しに .exe を開いただけでも WSL のタスクは消える。ユーザーはこれでよいと決めた（試した時点で .exe に移ったとみなす）。
 - タスクの登録・削除は `schtasks.exe` を呼ぶ（PowerShell を経由しない。実行ポリシーの影響を受けないため）。※ Claude の判断。登録は `schtasks /Create /TN "RO market tracker" /XML <file> /F`。コマンドの引数では「取り逃した回を後で実行」「多重起動しない」「30 分で打ち切り」を指定できず、`/TR` は 261 文字の制限と、空白や日本語を含むパスの引用が危ういため。XML はコードで作り、UTF-16 LE（BOM 付き）で一時ファイルに書く: 1 時間ごとの繰り返しのトリガー、`StartWhenAvailable=true`、`MultipleInstancesPolicy=IgnoreNew`、`ExecutionTimeLimit=PT30M`、`LogonType=InteractiveToken`、`RunLevel=LeastPrivilege`、実行するのは `<exe>` と引数 `fetch`。登録先の確認は `schtasks /Query /TN ... /XML` の `<Command>` を見る。スタートアップは `winreg`。
 - `manual` も、窓を開いている間は `run_job` を回す。理由: カード除外価格（`price_pending_cards`）と 60 日の自動停止（`pause_stale`）は `run_job` の中でしか行われず、開く・追加（`attempt_item`）では行われない。回さないと、手動の人のカード付きの取引がずっと `pending` のままになり、「計算を変えない」に反する。最初の会話で「手動だけ: アプリを開いている間だけ取得する」と説明した意味とも合う。※ Claude の判断（builder check の問い 1）。
 - アプリの中の定期取得（`tray`、`manual` の窓が開いている間）: 起動して 1 分後に 1 回、その後は前の回の開始から 1 時間ごと。前の回が終わっていなければ次は見送る。`run_job` の記録（`job_runs`）は `fetch` と同じに残すので、画面の「取得の状態」はそのまま意味を持つ。
@@ -119,7 +122,7 @@
 ### 7. アプリの起動の流れ
 
 - サーバーは今の `make_server` を、`127.0.0.1` の **空いているポート**（ポート 0）で立てる。※ Claude の判断: 友人の PC で 8765 がふさがっていても動くように。
-- **1 台で 1 つ**: 起動時に `%LOCALAPPDATA%\ROMarketTracker\app.json`（ポートと PID）を見る。その相手が応答すれば（`POST /api/app/show`、専用ヘッダー必須）、既存の窓を前に出させて自分は終わる。応答しなければ自分が起動して `app.json` を書く。
+- **1 台で 1 つ**: Windows の名前付き mutex（`Local\ROMarketTracker`）を取れたものだけが起動する。取れなかったら、 `%LOCALAPPDATA%\ROMarketTracker\app.json`（ポートと PID）の相手に `POST /api/app/show`（専用ヘッダー必須）を送って既存の窓を前に出させ、自分は終わる。mutex を取れたものは、サーバーを立てた後に `app.json` を書く。
 - pywebview と pystray のスレッド:
   - `webview.start()` はメインスレッドで呼ぶ。エンジンは `gui='edgechromium'` に固定する（WebView2 が無いときに別のエンジンへ落ちず、上の 1 のエラーになるように）。
   - サーバーとアプリの中の定期取得は別のスレッド。pystray は `run_detached()` で動かす。
@@ -127,6 +130,7 @@
   - トレイの「終了」は `window.destroy()` → `start()` が戻ったら、トレイ・サーバーを止めて終わる。
   - `--minimized`（スタートアップから）のときは窓を `hidden=True` で作る（`start()` には窓が 1 つ要る）。トレイだけが見える。
 - 窓の題名は「RO 相場トラッカー」、大きさは前回のものを `settings.json` に覚える。※ Claude の判断。
+- ログ: アプリは何日も動くので、日付が変わったら `logs\YYYY-MM-DD.log` を切り替える。windowed の .exe では `sys.stderr` が `None` なので、画面への出力の handler は付けない。
 - 終了時は取得中なら終わるのを待たずに止める（順番札はリース切れで外れる。今の仕組み）。
 
 ### 8. コードの分け方
@@ -164,3 +168,4 @@
 
 - 作り手の目での確認（builder check）: 問い 2 件（`manual` でのカード除外価格と自動停止、起動時に要らない登録と WSL のタスクを消すか）。どちらも Claude の判断で決めて反映した（5 の該当箇所）。
 - 1 回目（HEAD 642aedb）: CHANGES_REQUESTED。D 7 件（schtasks の XML 登録、変える既存ファイルの一覧と `fetch_mode`、yaml の import と config の読み込み、pywebview・pystray のスレッドと閉じ方、切り替えの手順と失敗時の取り消し・`settings.json` の同時書き込み、データの場所を開く API、引き継ぎの手順）を直した。
+- 1 回目の H 2 件はユーザーが決めた: zip はリンクで配る（Google Drive など）／起動時に WSL のタスクも消す（試しに開いただけでも）。S 4 件（名前付き mutex、日ごとのログと stderr、zip の中からの起動の検出、.exe の版情報）は Claude の案として入れた。

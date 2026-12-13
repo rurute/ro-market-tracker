@@ -338,6 +338,7 @@ def test_guard_holds_across_paths(self):              # spec test: after success
     1. `job_runs` に `started_at=run_start` を入れる。
     2. `pause_stale(conn, run_start)`。
     3. `due_items(conn, run_start)` を順に `attempt_item(source="job", attempt_time=run_start, wait_max=job_wait, ...)`。`fetched` なら `runs` に、そうでなければ `skipped` に入れ、`log.info("item=%d skipped (%s)", id, note)`。
+    3b. 1 アイテムの `attempt_item` で想定外の例外が起きたら（今の `run_fetch` と同じく）、`log.exception` し、`RunRecord(run_start, item_id, "error", 0, 0, 0, "none", f"unexpected: {e}", "job")` を記録して `runs` に入れ、次のアイテムへ進む（ユーザーの決定: 今の動きを保つ）。
     4. `job_runs` の `card_priced=1` の最新の `started_at` が無いか、`guard_allows(それ, run_start)` なら、`price_pending_cards(conn, run_start, get, sleep, gate=lambda fn, *a: run_with_slot(RequestSlot(...), job_wait, fn, *a))` を呼び、今回の `job_runs` の行を `card_priced=1` にする。
   - `cli`: `fetch` は `import_config_if_empty`（`ConfigError` は今と同じログを出して 2）→ `run_job` → 終了コード（`runs` に `status != "ok"` があれば 1、なければ 0）。レポートは書かない。`report` サブコマンドは消す（`serve` は Task 9）。
   - `register-task.ps1` の `$IntervalHours` の既定を 1 にし、説明文を「every hour」に。
@@ -349,6 +350,7 @@ def test_only_due_items_fetched_with_15_min_slack(self): ...  # next_due 12:15 f
 def test_skipped_items_do_not_change_exit_code(self):          # one item locked by another holder -> skipped, others ok -> main() == 0
 def test_slot_wait_timeout_skips_item(self): ...               # slot held elsewhere, job_wait=0.1 -> item in skipped, last_attempt_at unchanged
 def test_default_job_wait_is_300(self): ...                    # inspect.signature(run_job).parameters['job_wait'].default == 300
+def test_unexpected_error_recorded_and_others_continue(self): ...  # get raises RuntimeError for the first item -> fetch_runs has an error row 'unexpected: ...', second item ok, main() == 1
 def test_run_started_at_is_job_start_for_all_items(self): ...
 def test_pause_before_fetch(self): ...                        # last_viewed 60 days ago -> paused, not fetched
 def test_job_runs_recorded_even_when_nothing_due(self): ...

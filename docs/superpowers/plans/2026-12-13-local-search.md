@@ -83,7 +83,7 @@ def test_new_tables_and_slot_row(self):
     conn = connect(self.tmp / "m.db")
     names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     self.assertTrue({"items", "search_cache", "job_runs", "request_slot"} <= names)
-    self.assertEqual(tuple(conn.execute("SELECT id, holder, next_allowed_at FROM request_slot")), ((1, None, 0),))
+    self.assertEqual([tuple(r) for r in conn.execute("SELECT id, holder, next_allowed_at FROM request_slot")], [(1, None, 0)])  # rows are sqlite3.Row
 
 def test_fetch_runs_source_added_to_old_db(self):
     # make an old-shape fetch_runs (without source) with one row, then connect()
@@ -291,6 +291,7 @@ def test_renewal_extends_item_lock(self): ...        # items.fetching_until for 
     - 手順 1: `RequestSlot(db_path, holder, **slot_kwargs).acquire(wait_max)`。False なら `("crowded")`（何も書かない）。
     - 手順 2: `BEGIN IMMEDIATE` で読み直す。`fetching_holder` があり `fetching_until > clock()` なら `release(sent=False)` して `"busy"`。守りの「今」（`attempt_time` か、無ければ `now()`）で `guard_allows` が False なら `release(sent=False)` して `"recent"`。それ以外は `fetching_holder=holder`・`fetching_until=slot.expires_at()`・`last_attempt_at=<その今>` を書く。
     - 手順 3: `fetch_and_store(conn, item_id, <その今>, source, get, sleep)`。
+    - 想定外の例外（手順 3・4 の中で `FetchError` 以外が起きたとき）: `attempt_item` の中で捕まえる。`fetch_and_store` がまだ記録していなければ `RunRecord(<その今>, item_id, "error", 0, 0, 0, "none", f"unexpected: {e}", source)` を記録し（記録済みなら二重に記録しない）、`items` に `last_attempt_ok=0`・`next_due_at=add_hours(<その今>, 3)` を書き、`log.exception` して、`AttemptOutcome(True, その記録, None)` を返す（例外は外に出さない）。こうすると赤の判定（`last_attempt_ok`）にもそのまま出て、`fetch` でも画面でも同じ扱いになる。
     - 手順 4: `items` を更新する（`status` は書かない。途中で外されても `removed` のまま）: `last_attempt_ok`。**成功のときだけ** `last_success_at`、`interval_hours = next_interval_hours(run.inserted, since, <その今>, run.gap)`、`next_due_at = add_hours(<その今>, interval)`、`rate_per_hour` を書く。`since` は `resumed_at` が前回の成功より新しければ `resumed_at`、そうでなければ前回の成功。失敗なら `next_due_at = add_hours(<その今>, 3)`。`fetching_holder`・`fetching_until` を NULL に。最後に `release(sent=True)`（例外でも必ず）。
 
 - [ ] **Step 1: 失敗するテストを書く**（`FixtureGet` は `tests/test_fetch.py` のものを `tests/helpers.py` に移して共用する。時計は差し替え）
@@ -301,7 +302,7 @@ def test_job_uses_given_attempt_time(self):
     out = attempt_item(..., source="job", attempt_time="2026-12-13T12:00:00", now=lambda: "2026-12-13T12:07:00", ...)
     r = get_item(conn, 25865)
     self.assertEqual(r["last_attempt_at"], "2026-12-13T12:00:00")
-    self.assertEqual(conn.execute("SELECT run_started_at, source FROM fetch_runs").fetchone(), ("2026-12-13T12:00:00", "job"))
+    self.assertEqual(tuple(conn.execute("SELECT run_started_at, source FROM fetch_runs").fetchone()), ("2026-12-13T12:00:00", "job"))
 def test_screen_records_send_time_and_source(self): ...
 def test_success_sets_interval_and_due(self): ...    # first success -> 3h; second with 100 new over 3h -> 9h
 def test_failure_sets_due_3h_later_and_keeps_interval(self): ...  # interval_hours and last_success_at unchanged after a failure
@@ -312,7 +313,7 @@ def test_busy_when_lock_held(self): ...              # fetching_holder set with 
 def test_recheck_guard_after_waiting(self): ...      # last_attempt_at written by "another" path before step 2 -> "recent", next_allowed_at unchanged
 def test_remove_during_fetch_keeps_removed(self):    # get() calls remove_item() on a second connection, then returns fixture
     self.assertEqual(get_item(conn, 25865)["status"], "removed")
-def test_lock_cleared_after_exception(self): ...      # get raises unexpected Exception -> fetching_holder NULL, slot released
+def test_unexpected_exception_recorded_once(self): ...  # get raises RuntimeError -> one fetch_runs error row 'unexpected: ...', last_attempt_ok 0, next_due +3h, fetching_holder NULL, slot released, alert True in item_payload later
 def test_guard_holds_across_paths(self):              # spec test: after success and after failure, repeated screen attempts and hourly job attempts within 2h45m make no HTTP call; at exactly 2h45m a screen attempt fetches
 ```
 
@@ -338,7 +339,7 @@ def test_guard_holds_across_paths(self):              # spec test: after success
     1. `job_runs` に `started_at=run_start` を入れる。
     2. `pause_stale(conn, run_start)`。
     3. `due_items(conn, run_start)` を順に `attempt_item(source="job", attempt_time=run_start, wait_max=job_wait, ...)`。`fetched` なら `runs` に、そうでなければ `skipped` に入れ、`log.info("item=%d skipped (%s)", id, note)`。
-    3b. 1 アイテムの `attempt_item` で想定外の例外が起きたら（今の `run_fetch` と同じく）、`log.exception` し、`RunRecord(run_start, item_id, "error", 0, 0, 0, "none", f"unexpected: {e}", "job")` を記録して `runs` に入れ、次のアイテムへ進む（ユーザーの決定: 今の動きを保つ）。
+    3b. 想定外の例外は `attempt_item` が記録して `fetched=True` の失敗として返すので、`runs` に入り、次のアイテムへ進む（ユーザーの決定: 今の動きを保つ）。手順 2 より前（DB の読み書きなど）で `attempt_item` 自体が例外を出したときだけ、`run_job` が `log.exception` して `RunRecord(run_start, item_id, "error", 0, 0, 0, "none", f"unexpected: {e}", "job")` を記録し、次へ進む。
     4. `job_runs` の `card_priced=1` の最新の `started_at` が無いか、`guard_allows(それ, run_start)` なら、`price_pending_cards(conn, run_start, get, sleep, gate=lambda fn, *a: run_with_slot(RequestSlot(...), job_wait, fn, *a))` を呼び、今回の `job_runs` の行を `card_priced=1` にする。
   - `cli`: `fetch` は `import_config_if_empty`（`ConfigError` は今と同じログを出して 2）→ `run_job` → 終了コード（`runs` に `status != "ok"` があれば 1、なければ 0）。レポートは書かない。`report` サブコマンドは消す（`serve` は Task 9）。
   - `register-task.ps1` の `$IntervalHours` の既定を 1 にし、説明文を「every hour」に。

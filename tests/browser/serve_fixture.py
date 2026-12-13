@@ -1,6 +1,7 @@
 """Serve the dashboard against a temporary DB and a fake official site, for browser checks.
 
 Run: python3 tests/browser/serve_fixture.py --port 8799 [--all-paused] [--delay SECONDS]
+    [--mode tray|scheduler|manual [--fail-switch]]
 """
 import argparse
 import sys
@@ -14,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 from rotracker.acquire import attempt_item  # noqa: E402
 from rotracker.db import connect  # noqa: E402
 from rotracker.items import add_item  # noqa: E402
-from rotracker.server import make_server  # noqa: E402
+from rotracker.server import AppHooks, make_server  # noqa: E402
 from tests.helpers import FIXTURES, SEARCH_PREFIX, TRIS_CARD_ID, FixtureGet  # noqa: E402
 
 NOW = "2026-12-13T12:00:00"  # fixed clock: just after the newest fixture trade
@@ -56,17 +57,39 @@ def seed(db_path, all_paused):
                              [(PAUSED_AT, i) for i in paused])
 
 
+def fake_hooks(mode, fail_switch):
+    """AppHooks that remember the settings in memory, for browser checks."""
+    state = {"mode": mode, "autostart": False}
+
+    def set_settings(new_mode, autostart):
+        if fail_switch:
+            return {"ok": False, "error": "設定を変えられませんでした: テスト", "warnings": []}
+        state.update(mode=new_mode, autostart=autostart)
+        return {"ok": True, "error": None, "warnings": []}
+
+    return AppHooks(
+        fetch_mode=lambda: state["mode"],
+        get_settings=lambda: {**state, "data_dir": "C:\\fixture\\ROMarketTracker", "warnings": []},
+        set_settings=set_settings,
+        show=lambda: None,
+        open_data_dir=lambda: print("open-data-dir requested", flush=True),
+    )
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--port", type=int, default=8799)
     p.add_argument("--all-paused", action="store_true")
     p.add_argument("--delay", type=float, default=2.0, help="seconds each fake trade fetch takes")
+    p.add_argument("--mode", choices=["tray", "scheduler", "manual"], help="attach fake app hooks in this mode")
+    p.add_argument("--fail-switch", action="store_true", help="with --mode: every settings change fails")
     args = p.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         db_path = Path(tmp) / "market.db"
         seed(db_path, args.all_paused)
         server = make_server(db_path, args.port, get=SlowGet(args.delay), now=lambda: NOW,
-                             slot_kwargs={"gap": 0})
+                             slot_kwargs={"gap": 0},
+                             hooks=fake_hooks(args.mode, args.fail_switch) if args.mode else None)
         print(f"serving http://localhost:{args.port}/ (db {db_path})", flush=True)
         try:
             server.serve_forever()

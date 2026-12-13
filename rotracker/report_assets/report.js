@@ -1,5 +1,5 @@
 // Dashboard: tiles for every item + the detail of one selected item, read from the local server's API.
-// Depends on Chart.js (CDN) and ROAgg (aggregate.js). All calculations live in ROAgg.
+// Depends on Chart.js (bundled) and ROAgg (aggregate.js). All calculations live in ROAgg.
 (function () {
   "use strict";
   let data = null; // /api/dashboard: generated_at, job_last_run_at, job_stale, schedule_hint, items
@@ -47,7 +47,18 @@
     neverFetched: "まだ取得していません",
     jobStale: "定期実行が止まっていないか確認してください",
     scheduleHint: "定期実行が 3 時間ごとのままかもしれません。scripts/register-task.ps1 を実行し直してください",
+    scheduleHintApp: "定期実行が 3 時間ごとのままかもしれません。設定で、タスクスケジューラを選び直してください",
+    manualOnly: "定期取得: アプリを開いている間だけ",
+    settings: "設定",
+    autostart: "PC の起動時に開く",
+    openDataDir: "データの場所を開く",
+    switchFailed: "設定を変えられませんでした",
   };
+  const MODE_OPTIONS = [
+    ["tray", "トレイ常駐", "窓を閉じてもトレイに残り、1 時間ごとに取得します"],
+    ["scheduler", "タスクスケジューラ", "アプリを閉じていても、Windows が 1 時間ごとに取得します"],
+    ["manual", "手動だけ", "アプリを開いている間だけ、1 時間ごとに取得します"],
+  ];
   const NOTE_TEXT = { busy: T.busy, crowded: T.crowded };
 
   function el(tag, attrs, ...children) {
@@ -311,10 +322,100 @@
       : null;
     const parts = [el("h1", {}, "RO 相場トラッカー"), seg, searchBox,
       msg ? el("span", { class: `state ${level}` }, msg) : null,
-      data.schedule_hint ? el("span", { class: "state warn" }, `● ${T.scheduleHint}`) : null,
-      el("span", { class: "muted" }, data.job_last_run_at ? `最終更新 ${data.job_last_run_at.slice(0, 16).replace("T", " ")}` : T.neverFetched)];
+      data.schedule_hint ? el("span", { class: "state warn" }, `● ${data.fetch_mode === "scheduler" ? T.scheduleHintApp : T.scheduleHint}`) : null,
+      data.fetch_mode === "manual" ? el("span", { class: "muted" }, T.manualOnly) : null,
+      el("span", { class: "muted" }, data.job_last_run_at ? `最終更新 ${data.job_last_run_at.slice(0, 16).replace("T", " ")}` : T.neverFetched),
+      el("button", {
+        type: "button", id: "gear", class: "gear", title: T.settings, "aria-label": T.settings, "aria-expanded": String(settings.open),
+        onclick: toggleSettings,
+      }, "⚙")];
     top.append(...parts.filter((p) => p != null));
     renderStatusDetail(level);
+  }
+
+  // ---- settings panel (Windows app) -------------------------------------------
+  // `info` is the last GET /api/settings; `error`/`warnings` are shown in the panel.
+  const settings = { open: false, info: null, busy: false, error: null };
+
+  async function toggleSettings() {
+    settings.open = !settings.open;
+    settings.error = null;
+    renderTop();
+    if (!settings.open) {
+      renderSettings();
+      return;
+    }
+    settings.info = null;
+    renderSettings();
+    let r = null;
+    try {
+      r = await api("/api/settings");
+    } catch (e) {
+      r = null;
+    }
+    settings.info = r && r.ok ? r.body : { available: false, version: "" };
+    renderSettings();
+  }
+
+  async function changeSettings(mode, autostart) {
+    settings.busy = true;
+    settings.error = null;
+    renderSettings();
+    let r = null;
+    try {
+      r = await api("/api/settings", { method: "POST", body: { mode, autostart } });
+    } catch (e) {
+      r = null;
+    }
+    settings.busy = false;
+    if (r && r.ok) {
+      settings.info = { ...settings.info, mode, autostart, warnings: (r.body && r.body.warnings) || [] };
+      const d = await api("/api/dashboard").catch(() => null);
+      if (d && d.ok) {
+        data.fetch_mode = d.body.fetch_mode;
+        data.schedule_hint = d.body.schedule_hint;
+        data.job_last_run_at = d.body.job_last_run_at;
+        data.job_stale = d.body.job_stale;
+      }
+      renderTop();
+    } else {
+      // The selection stays at the previous values (settings.info was not touched).
+      settings.error = (r && r.body && r.body.error) || `${T.switchFailed}`;
+    }
+    renderSettings();
+  }
+
+  function renderSettings() {
+    const box = document.getElementById("settings");
+    box.textContent = "";
+    box.hidden = !settings.open;
+    if (!settings.open) return;
+    const info = settings.info;
+    if (!info) return;
+    const version = el("div", { class: "muted sver" }, info.version ? `v${info.version}` : "");
+    if (!info.available) {
+      box.append(version);
+      return;
+    }
+    const dis = settings.busy;
+    const radios = MODE_OPTIONS.map(([key, label, desc]) => {
+      const input = el("input", { type: "radio", name: "mode", value: key, onchange: () => changeSettings(key, info.autostart) });
+      input.checked = info.mode === key;
+      input.disabled = dis;
+      return el("label", { class: "opt" }, input, el("span", {}, el("b", {}, label), el("span", { class: "muted" }, desc)));
+    });
+    const auto = el("input", { type: "checkbox", onchange: (e) => changeSettings(info.mode, e.target.checked) });
+    auto.checked = !!info.autostart;
+    auto.disabled = dis || info.mode !== "tray";
+    box.append(
+      ...radios,
+      el("label", { class: "opt" }, auto, el("span", {}, T.autostart)),
+      el("div", { class: "srow" },
+        el("button", { type: "button", class: "btn", onclick: () => api("/api/app/open-data-dir", { method: "POST" }).catch(() => null) }, T.openDataDir),
+        version),
+      ...(info.warnings || []).map((w) => el("div", { class: "state warn" }, `● ${w}`)),
+    );
+    if (settings.error) box.append(el("div", { class: "state err" }, `● ${settings.error}`));
   }
 
   function renderStatusDetail(level) {

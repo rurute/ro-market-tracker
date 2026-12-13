@@ -3,11 +3,15 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from rotracker.api import http_get
 from rotracker.config import ConfigError, load_config
+from rotracker.db import connect
+from rotracker.fetch import run_fetch
 
 log = logging.getLogger("rotracker")
 
@@ -46,15 +50,28 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
-def main(argv: list[str] | None = None) -> int:
+def _cmd_fetch(args, get, sleep) -> int:
+    try:
+        items = load_config(args.config)
+    except ConfigError as e:
+        print(f"config error: {e}", file=sys.stderr)
+        return 2
+    log.info("fetch start: %d items", len(items))
+    conn = connect(args.db)
+    try:
+        runs = run_fetch(conn, items, get=get, sleep=sleep)
+        # Future: notification checks go here, using `runs` (spec「将来の通知」).
+    finally:
+        conn.close()
+    errors = sum(1 for r in runs if r.status != "ok")
+    log.info("fetch done: %d ok, %d error", len(runs) - errors, errors)
+    return 1 if errors else 0
+
+
+def main(argv: list[str] | None = None, *, _get=None, _sleep=None) -> int:
+    """Entry point. `_get` / `_sleep` are test hooks replacing HTTP and waiting."""
     args = _parser().parse_args(argv)
     setup_logging(args.log_dir, _today())
     if args.command == "fetch":
-        try:
-            items = load_config(args.config)
-        except ConfigError as e:
-            print(f"config error: {e}", file=sys.stderr)
-            return 2
-        log.info("loaded %d items from %s", len(items), args.config)
-        return 0
+        return _cmd_fetch(args, _get or http_get, _sleep or time.sleep)
     return 0

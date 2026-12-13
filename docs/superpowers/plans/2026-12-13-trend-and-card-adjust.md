@@ -84,9 +84,9 @@ README.md        # 変更（Task 6）
   - `test_normalize.py`
     - `test_is_card_name`: `"トリスカード"`・`"[LoVA] 真化キマカード"` → True。`"豪傑"`・`"Def100%無視"`・`""`・`None` → False
     - `test_has_card_and_enchant`: `card3="極限の魔力"` → `has_card == 0`・`has_enchant == 1`。`card1="トリスカード", card4="豪傑"` → 両方 1。全部 null → 両方 0
-    - `test_key_unchanged_by_new_fields`: 既存の `sample_row()` のキーのハッシュ部分が、この Task の前と同じ値であること。期待値は、Step 1 を書く時点の HEAD で `assign_trade_keys([normalize_trade(sample_row(), 25865)])[0][0]` を実行して得た文字列を、リテラルで書く（既存の DB のキーが変わらないことの確認）
+    - `test_key_unchanged_by_new_fields`: 既存の `sample_row()` のキーのハッシュ部分が、この Task の前と同じ値であること。期待値は `"d1faea1823daf91846c6b3971b933ceca289e470f7b82f97eb7b023c7483fd71:0"`（この計画を書いた時点の実装で計算した値。既存の DB のキーが変わらないことの確認）
   - `test_db.py`
-    - `test_new_columns_and_pending`: `item_470469.json` を入れる → `has_card = 1` の行は 2 件で `card_status = 'pending'`。`has_enchant = 1` の行は 44 件以上（fixture の数え: エンチャントを含む行）。それ以外は `'none'`
+    - `test_new_columns_and_pending`: `item_470469.json` を入れる → `has_card = 1` の行は 2 件で `card_status = 'pending'`。`has_enchant = 1` の行は 46 件（fixture をこの規則で数えた値。カード付きの 2 行も、同じ取引にエンチャントが付いているので含まれる）。それ以外は `'none'`
     - `test_migrates_old_db`: 前の版のスキーマ（この Task の前の `_SCHEMA` を、テストの中に文字列で持つ）で DB を作り、`card1="トリスカード"` の行と `card3="豪傑"` の行を入れる → `connect` で開くと、列が増え、前者は `has_card=1`・`pending`、後者は `has_enchant=1`・`none`
     - `test_migration_idempotent`: 同じ DB を 2 回 `connect` してもエラーにならず、値も変わらない
 - [ ] **Step 2: 実行して失敗を確かめる** `python3 -m unittest tests.test_normalize tests.test_db -v` → FAIL（関数・列が無い）
@@ -211,7 +211,7 @@ README.md        # 変更（Task 6）
 - Produces（画面の仕様。spec §4〜§7）:
   - 先頭の状態表示（生成時刻・更新が止まっている警告・最終成功・直近 7 日の問題）は今のまま
   - 期間のボタンを「短期」「中長期」に置き換える（既定は短期）
-  - アイテムごとに、絞り込み（精錬値・カード・エンチャント・超越段階。値が 1 種類なら出さない）、組み合わせの表（最大 8 行、押すと絞り込む）、要約、グラフ
+  - アイテムごとに、絞り込み（精錬値・カード・エンチャント・超越段階。値が 1 種類なら出さない）、組み合わせの表（最大 8 行。行を押すと、その精錬値・エンチャント・超越段階に絞り込み、カードの絞り込みは解除する）、要約、グラフ
   - 要約は `summarize` の結果を、spec §5 の文言で出す。28 日線が無いときは「28 日線: データ X 日分（28 日分たまると表示）」。帯の位置は「下」「帯の中の下半分」「帯の中の上半分」「上」
   - グラフ: 2 本の移動中央値の線（`faint` の点は薄く）、日ごとの 7 日窓の 25〜75% の帯、点（カードなし・カード除外価格・除外価格なしのカード付きの 3 色）、縦軸は `axisRange`、範囲外の点は端に別の形で描き、ツールチップで本当の価格を出す。下段は日別の取引件数
   - 開いたときの絞り込みは `topCombos` の先頭

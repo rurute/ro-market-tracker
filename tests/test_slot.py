@@ -24,8 +24,8 @@ class SlotTest(unittest.TestCase):
             s.release(sent=False)
         self.tmp.cleanup()
 
-    def slot(self, holder):
-        s = RequestSlot(self.path, holder, **FAST)
+    def slot(self, holder, **kw):
+        s = RequestSlot(self.path, holder, **dict(FAST, **kw))
         self.slots.append(s)
         return s
 
@@ -108,13 +108,15 @@ class SlotTest(unittest.TestCase):
         self.assertTrue(b.acquire(0))
 
     def test_release_with_send_sets_gap(self):
-        a, b = self.slot("a"), self.slot("b")
+        # A 1 s gap here (not FAST's 0.05 s): a slow CI runner can take longer than 0.05 s
+        # between release() and the next acquire(0).
+        a, b = self.slot("a", gap=1.0), self.slot("b", gap=1.0)
         self.assertTrue(a.acquire(1))
         before = time.time()
         a.release(sent=True)
-        self.assertGreaterEqual(self.row()[2], before + 0.05)
+        self.assertGreaterEqual(self.row()[2], before + 1.0)
         self.assertFalse(b.acquire(0))
-        self.assertTrue(b.acquire(1))
+        self.assertTrue(b.acquire(2))
 
     def test_release_when_not_holder_writes_nothing(self):
         a, b = self.slot("a"), self.slot("b")

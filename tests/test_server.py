@@ -48,6 +48,9 @@ class ServerTest(unittest.TestCase):
         kw.setdefault("screen_wait", 1.0)
         self.server = make_server(self.db, 0, get=self.get, sleep=lambda s: None, now=self.now,
                                   slot_kwargs=FAST, **kw)
+        # Join request threads on server_close, so none still holds market.db when the temp
+        # folder is deleted (Windows cannot delete an open file).
+        self.server.daemon_threads = False
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True)
         self.thread.start()

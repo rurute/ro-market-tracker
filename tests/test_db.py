@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -117,6 +118,49 @@ def _old_row(key, card1=None, card3=None):
     return (key, "2026-12-13T12:00:00", 470469, "x", 15, "Noatun", "2026-12-10T10:00:00",
             1000, 1, 1000.0, 7, 0, 1, card1, None, card3, None,
             None, None, None, None, None, None, None, "m", 0)
+
+
+class NewTablesTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self._tmp.name) / "m.db"
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_new_tables_and_slot_row(self):
+        conn = connect(self.path)
+        names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        self.assertTrue({"items", "search_cache", "job_runs", "request_slot"} <= names)
+        rows = [tuple(r) for r in conn.execute("SELECT id, holder, next_allowed_at FROM request_slot")]
+        self.assertEqual(rows, [(1, None, 0)])
+        conn.close()
+
+    def test_fetch_runs_source_added_to_old_db(self):
+        old = sqlite3.connect(self.path)
+        old.execute(
+            "CREATE TABLE fetch_runs (id INTEGER PRIMARY KEY, run_started_at TEXT NOT NULL, "
+            "item_id INTEGER NOT NULL, status TEXT NOT NULL, received INTEGER NOT NULL, "
+            "inserted INTEGER NOT NULL, skipped INTEGER NOT NULL, gap TEXT NOT NULL, error TEXT)"
+        )
+        old.execute("INSERT INTO fetch_runs VALUES (1, '2026-12-13T12:00:00', 1, 'ok', 1, 1, 0, 'none', NULL)")
+        old.commit()
+        old.close()
+        conn = connect(self.path)
+        self.assertEqual(conn.execute("SELECT source FROM fetch_runs").fetchone()[0], "job")
+        conn.close()
+
+    def test_record_run_writes_source(self):
+        conn = connect(self.path)
+        record_run(conn, RunRecord("2026-12-13T12:00:00", 1, "ok", 1, 1, 0, "none", None, "screen"))
+        self.assertEqual(conn.execute("SELECT source FROM fetch_runs").fetchone()[0], "screen")
+        conn.close()
+
+    def test_connect_twice_keeps_one_slot_row(self):
+        connect(self.path).close()
+        conn = connect(self.path)
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM request_slot").fetchone()[0], 1)
+        conn.close()
 
 
 class CardColumnsTest(unittest.TestCase):

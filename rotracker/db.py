@@ -54,7 +54,8 @@ CREATE TABLE IF NOT EXISTS fetch_runs (
   inserted INTEGER NOT NULL,
   skipped INTEGER NOT NULL,
   gap TEXT NOT NULL,
-  error TEXT
+  error TEXT,
+  source TEXT NOT NULL DEFAULT 'job'
 );
 CREATE INDEX IF NOT EXISTS fetch_runs_item ON fetch_runs (item_id, run_started_at);
 CREATE TABLE IF NOT EXISTS card_items (
@@ -62,6 +63,15 @@ CREATE TABLE IF NOT EXISTS card_items (
   item_id INTEGER,
   looked_up_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS items (
+  item_id INTEGER PRIMARY KEY, name TEXT, status TEXT NOT NULL,
+  added_at TEXT NOT NULL, last_viewed_at TEXT, paused_at TEXT, removed_at TEXT, resumed_at TEXT,
+  last_attempt_at TEXT, last_attempt_ok INTEGER, last_success_at TEXT, interval_hours REAL,
+  next_due_at TEXT, fetching_until REAL, fetching_holder TEXT, rate_per_hour REAL);
+CREATE TABLE IF NOT EXISTS search_cache (query TEXT PRIMARY KEY, results TEXT NOT NULL, searched_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS job_runs (id INTEGER PRIMARY KEY, started_at TEXT NOT NULL, card_priced INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS request_slot (id INTEGER PRIMARY KEY CHECK (id = 1), holder TEXT, expires_at REAL, next_allowed_at REAL);
+INSERT OR IGNORE INTO request_slot (id, holder, expires_at, next_allowed_at) VALUES (1, NULL, NULL, 0);
 """
 
 
@@ -75,6 +85,7 @@ class RunRecord:
     skipped: int
     gap: str
     error: str | None
+    source: str = "job"  # "job" or "screen"
 
 
 def connect(path: Path) -> sqlite3.Connection:
@@ -84,8 +95,23 @@ def connect(path: Path) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(_SCHEMA)
+    _migrate_fetch_runs(conn)
     _migrate(conn)
     return conn
+
+
+def _migrate_fetch_runs(conn: sqlite3.Connection) -> None:
+    def has_source() -> bool:
+        return any(r[1] == "source" for r in conn.execute("PRAGMA table_info(fetch_runs)"))
+
+    if has_source():
+        return
+    try:
+        conn.execute("ALTER TABLE fetch_runs ADD COLUMN source TEXT NOT NULL DEFAULT 'job'")
+        conn.commit()
+    except sqlite3.OperationalError:
+        if not has_source():  # not a duplicate-column race with another process
+            raise
 
 
 def _migrate(conn: sqlite3.Connection) -> None:

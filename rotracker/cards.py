@@ -68,6 +68,7 @@ def price_pending_cards(
     get: Getter = http_get,
     sleep: Sleeper = time.sleep,
     interval: float = 2.0,
+    gate: Callable[..., object] | None = None,
 ) -> dict[str, int]:
     placeholders = ", ".join("?" * len(CARD_STATUS_RETRY))
     rows = conn.execute(
@@ -79,6 +80,8 @@ def price_pending_cards(
     known: dict[str, float | str] = {}  # card name -> market price, or a failure status
 
     def request(fn, *args):
+        if gate is not None:
+            return gate(fn, *args)
         sleep(interval)
         return fn(*args)
 

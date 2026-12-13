@@ -114,52 +114,6 @@ class ReportTest(unittest.TestCase):
         self.assertEqual([i["item_id"] for i in data["items"]], [470469, 999])
         self.assertEqual(self.item(data, 999)["name"], "ID 999")
 
-    def test_cli_report_hides_items_not_in_config(self):
-        from rotracker.cli import main
-
-        load_items(self.conn, 25865, 470469)
-        cfg = self.tmp / "only.yaml"
-        cfg.write_text("items:\n  - id: 470469\n", encoding="utf-8")
-        out = self.tmp / "only" / "report.html"
-        db_path = self.conn.execute("PRAGMA database_list").fetchone()[2]
-        self.assertEqual(main(["report", "--config", str(cfg), "--db", db_path, "--out", str(out),
-                               "--log-dir", str(self.tmp / "logs")]), 0)
-        html = out.read_text(encoding="utf-8")
-        self.assertIn("レイディアントアビスグリーブ", html)
-        self.assertNotIn("時間の宝石", html)
-
-    def test_cli_report_with_broken_config_shows_all(self):
-        from rotracker.cli import main
-
-        load_items(self.conn, 25865)
-        cfg = self.tmp / "bad.yaml"
-        cfg.write_text("items: [\n", encoding="utf-8")
-        out = self.tmp / "bad" / "report.html"
-        db_path = self.conn.execute("PRAGMA database_list").fetchone()[2]
-        self.assertEqual(main(["report", "--config", str(cfg), "--db", db_path, "--out", str(out),
-                               "--log-dir", str(self.tmp / "logs")]), 0)
-        self.assertIn("時間の宝石", out.read_text(encoding="utf-8"))
-
-    def test_cli_report_and_fetch_writes_report(self):
-        from rotracker.cli import main
-        from tests.helpers import FixtureGet
-
-        cfg = self.tmp / "config.yaml"
-        cfg.write_text("items:\n  - id: 25865\n", encoding="utf-8")
-        common = ["--config", str(cfg), "--db", str(self.tmp / "cli.db"),
-                  "--log-dir", str(self.tmp / "logs")]
-        out1 = self.tmp / "o1" / "report.html"
-        self.assertEqual(main(["report", *common, "--out", str(out1)]), 0)
-        self.assertTrue(out1.exists())
-        out2 = self.tmp / "o2" / "report.html"
-        main(["fetch", *common, "--out", str(out2)], _get=FixtureGet(), _sleep=lambda s: None)
-        self.assertTrue(out2.exists())
-        out3 = self.tmp / "o3" / "report.html"
-        code = main(["fetch", *common, "--out", str(out3)],
-                    _get=FixtureGet({25865: b"<html>"}), _sleep=lambda s: None)
-        self.assertEqual(code, 1)
-        self.assertTrue(out3.exists())
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,9 +1,9 @@
-# Registers (or replaces) the Windows scheduled task that runs the fetch every few hours.
+# Registers (or replaces) the Windows scheduled task that runs the fetch every hour.
 # Usage (from WSL): powershell.exe -ExecutionPolicy Bypass -File scripts/register-task.ps1
 param(
     [string]$Distro = "Ubuntu",
     [string]$RepoPath = "/home/rurute/workspaces/ro-market-tracker",
-    [int]$IntervalHours = 3
+    [int]$IntervalHours = 1
 )
 $ErrorActionPreference = "Stop"
 $taskName = "RO market tracker"
@@ -16,6 +16,6 @@ $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances 
 $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive
 
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings `
-    -Principal $principal -Description "Fetch RO trade history every $IntervalHours hours" -Force | Out-Null
+    -Principal $principal -Description "Fetch due RO trade items every $IntervalHours hour(s)" -Force | Out-Null
 
 Get-ScheduledTask -TaskName $taskName | Get-ScheduledTaskInfo | Select-Object TaskName, NextRunTime

@@ -181,6 +181,30 @@ class CardsTest(unittest.TestCase):
         self.assertEqual(self.sleeps, [2.0, 2.0])
         self.assertEqual(len(get.urls), 2)
 
+    def test_gate_replaces_sleep_and_busy_means_fetch_failed(self):
+        self.add(equip_row(card1="トリスカード"))
+        get = FakeGet(search={"トリスカード": SEARCH}, trades={300585: [card_trade("2026-12-12 10:00:00", 100)]})
+        gated = []
+
+        def gate(fn, *args):
+            gated.append(fn.__name__)
+            return fn(*args)
+
+        price_pending_cards(self.conn, NOW, get=get, sleep=self.sleeps.append, gate=gate)
+        self.assertEqual(gated, ["resolve_card_id", "card_market_price"])
+        self.assertEqual(self.sleeps, [])
+        self.assertEqual(self.statuses(), [("ok", 100.0, 900.0)])
+        self.conn.execute("UPDATE trades SET card_status = 'pending'")
+        self.conn.execute("DELETE FROM card_items")
+        self.conn.commit()
+
+        def busy(fn, *args):
+            raise FetchError("slot busy")
+
+        result = price_pending_cards(self.conn, NOW, get=get, sleep=self.sleeps.append, gate=busy)
+        self.assertEqual(result["fetch_failed"], 1)
+        self.assertEqual(self.statuses(), [("fetch_failed", None, None)])
+
     def test_rows_without_cards_untouched(self):
         self.add(equip_row(card3="豪傑"))
         get = FakeGet()

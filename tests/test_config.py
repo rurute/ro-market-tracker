@@ -58,13 +58,18 @@ class ConfigTest(unittest.TestCase):
         self.assertNotIn("\n", str(cm.exception))
         self.assertIn("line", str(cm.exception))
 
+    @staticmethod
+    def no_network(url):
+        raise AssertionError(f"unexpected request: {url}")
+
     def test_cli_config_error_logged(self):
         from rotracker.cli import main
 
         p = self.write("items: []\n")
         logs = self.tmp / "logs"
         with redirect_stderr(io.StringIO()):
-            self.assertEqual(main(["fetch", "--config", str(p), "--log-dir", str(logs)]), 2)
+            self.assertEqual(main(["fetch", "--config", str(p), "--db", str(self.tmp / "market.db"),
+                                   "--log-dir", str(logs)], _get=self.no_network), 2)
         text = "".join(f.read_text(encoding="utf-8") for f in logs.glob("*.log"))
         self.assertIn("config error", text)
 
@@ -74,7 +79,8 @@ class ConfigTest(unittest.TestCase):
         p = self.write("items: []\n")
         err = io.StringIO()
         with redirect_stderr(err):
-            code = main(["fetch", "--config", str(p), "--log-dir", str(self.tmp / "logs")])
+            code = main(["fetch", "--config", str(p), "--db", str(self.tmp / "market.db"),
+                         "--log-dir", str(self.tmp / "logs")], _get=self.no_network)
         self.assertEqual(code, 2)
         self.assertIn("config error:", err.getvalue())
 

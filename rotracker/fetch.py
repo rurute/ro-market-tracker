@@ -4,16 +4,22 @@ from __future__ import annotations
 import logging
 import sqlite3
 import time
+from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Callable
 from zoneinfo import ZoneInfo
 
 from rotracker.api import FetchError, fetch_trades, http_get
-from rotracker.config import ItemConfig
+from rotracker.cards import price_pending_cards
 from rotracker.db import (
     GAP_NONE, RunRecord, check_gap, insert_trades, latest_log_date, record_run,
 )
+from rotracker.items import due_items, pause_stale
 from rotracker.normalize import BadTradeRow, assign_trade_keys, normalize_trade, parse_log_date
+
+from rotracker.schedule import guard_allows
+from rotracker.slot import RequestSlot, new_holder, run_with_slot
 
 log = logging.getLogger("rotracker.fetch")
 
@@ -59,31 +65,79 @@ def fetch_and_store(
     return run
 
 
-def run_fetch(
+@dataclass
+class JobResult:
+    runs: list[RunRecord]
+    skipped: list[int]
+    paused: list[int]
+    card_counts: dict | None
+
+
+def _price_cards_gated(conn, db_path, run_start, job_id, get, sleep, slot_kwargs, job_wait) -> dict | None:
+    """Price pending cards at most once per GUARD; every request goes through the request slot."""
+    try:
+        last = conn.execute(
+            "SELECT started_at FROM job_runs WHERE card_priced = 1 AND id != ? "
+            "ORDER BY started_at DESC LIMIT 1", (job_id,)).fetchone()
+        if last is not None and not guard_allows(last["started_at"], run_start):
+            return None
+        holder = new_holder()
+
+        def gate(fn, *args):
+            return run_with_slot(RequestSlot(db_path, holder, **(slot_kwargs or {})), job_wait, fn, *args)
+
+        counts = price_pending_cards(conn, run_start, get, sleep, gate=gate)
+        with conn:
+            conn.execute("UPDATE job_runs SET card_priced = 1 WHERE id = ?", (job_id,))
+        return counts
+    except Exception:
+        # Card prices are best effort: they never change the fetch result.
+        log.exception("card pricing failed")
+        return None
+
+
+def run_job(
     conn: sqlite3.Connection,
-    items: list[ItemConfig],
-    get: Getter = http_get,
-    sleep: Sleeper = time.sleep,
-    interval: float = 2.0,
-    now: Callable[[], str] = now_jst,
-) -> list[RunRecord]:
+    db_path: Path,
+    run_start: str,
+    *,
+    get: Getter,
+    sleep: Sleeper,
+    now: Callable[[], str],
+    clock: Callable[[], float] = time.time,
+    slot_kwargs: dict | None = None,
+    job_wait: float = 300.0,
+) -> JobResult:
+    from rotracker.acquire import attempt_item  # acquire imports this module
+
+    with conn:
+        job_id = conn.execute("INSERT INTO job_runs (started_at) VALUES (?)", (run_start,)).lastrowid
+    paused = pause_stale(conn, run_start)
     runs: list[RunRecord] = []
-    for i, item in enumerate(items):
-        if i > 0:
-            sleep(interval)
-        started = now()
+    skipped: list[int] = []
+    for item_id in due_items(conn, run_start):
         try:
-            run = fetch_and_store(conn, item.id, started, "job", get, sleep)
+            outcome = attempt_item(
+                conn, db_path, item_id, source="job", attempt_time=run_start, now=now,
+                wait_max=job_wait, get=get, sleep=sleep, clock=clock, slot_kwargs=slot_kwargs)
         except Exception as e:  # never let one item stop the rest
-            log.exception("item=%d unexpected error", item.id)
-            run = RunRecord(started, item.id, "error", 0, 0, 0, GAP_NONE, f"unexpected: {e}")
+            log.exception("item=%d unexpected error", item_id)
+            run = RunRecord(run_start, item_id, "error", 0, 0, 0, GAP_NONE, f"unexpected: {e}", "job")
             try:
                 record_run(conn, run)
             except Exception:
-                log.exception("item=%d could not record run", item.id)
-        log.info(
-            "item=%d status=%s received=%d inserted=%d skipped=%d gap=%s",
-            run.item_id, run.status, run.received, run.inserted, run.skipped, run.gap,
-        )
-        runs.append(run)
-    return runs
+                log.exception("item=%d could not record run", item_id)
+            runs.append(run)
+            continue
+        if outcome.fetched:
+            run = outcome.run
+            log.info(
+                "item=%d status=%s received=%d inserted=%d skipped=%d gap=%s",
+                run.item_id, run.status, run.received, run.inserted, run.skipped, run.gap,
+            )
+            runs.append(run)
+        else:
+            skipped.append(item_id)
+            log.info("item=%d skipped (%s)", item_id, outcome.note)
+    card_counts = _price_cards_gated(conn, db_path, run_start, job_id, get, sleep, slot_kwargs, job_wait)
+    return JobResult(runs, skipped, paused, card_counts)

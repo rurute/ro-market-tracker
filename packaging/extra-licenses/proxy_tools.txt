@@ -10,14 +10,13 @@ source header of proxy_tools/__init__.py says:
 
 So the package is declared MIT as a whole, and the proxy implementation in it
 was extracted from Werkzeug (BSD-3-Clause). Both licence texts follow. The
-copyright holder and year of the MIT text are taken from the Author field and
-the "adapted ... 2014" line above.
+copyright holder and year of the MIT text are taken from the Author field (no year is given for the MIT grant).
 
 ======================================================================
 1. MIT License (the package, as declared in its metadata)
 ======================================================================
 
-Copyright (c) 2014 Jonathan Tushman
+Copyright (c) Jonathan Tushman
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

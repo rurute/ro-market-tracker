@@ -23,8 +23,8 @@
 
 「PC の起動時に開く」をオンにすると、サインインしたときにトレイだけで起動する（スタートアップの値 `ROMarketTracker`）。
 
-- **データの場所**: `%LOCALAPPDATA%\ROMarketTracker\`（`market.db`・`logs\`・`settings.json`・`app.json`）。設定の「データの場所を開く」でも開ける。フォルダを別の場所に移しても、新しい版に入れ替えても、データは残る
-- 使うのをやめるとき: 設定で「手動だけ」にしてから、トレイの「終了」→ 展開したフォルダを消す。データが要らなければ `%LOCALAPPDATA%\ROMarketTracker` も消す
+- **データの場所**: `%LOCALAPPDATA%\ROMarketTracker\`（`market.db`・`logs\`・`settings.json`・`app.json`・画面の保存領域 `webview\`）。設定の「データの場所を開く」でも開ける。フォルダを別の場所に移しても、新しい版に入れ替えても、データは残る
+- 使うのをやめるとき: 設定で「手動だけ」にしてから、窓を閉じる（手動だけでは、窓を閉じるとアプリが終わる）→ 展開したフォルダを消す。データが要らなければ `%LOCALAPPDATA%\ROMarketTracker` も消す
 - 新しい版に入れ替えるとき: 古いフォルダを消して、新しい zip を展開する
 - zip の中には `はじめに.txt` と、同梱したソフトのライセンス文（`LICENSES\`）が入っている
 - `.exe` を開くと、今の WSL 用のタスク `RO market tracker`（WSL を呼ぶもの）は消える（モードが「タスクスケジューラ」なら、`.exe` を呼ぶものに置き換わる）
@@ -47,6 +47,8 @@ powershell.exe -ExecutionPolicy Bypass -File scripts/build-windows.ps1
 ```
 
 流れ: リポジトリを `%TEMP%\rotracker-build` へ `robocopy` でコピー（WSL のパスから直接ビルドすると遅く、壊れることがあるため）→ venv を作って `requirements-windows.txt`（版を固定）を入れる → アイコンと版情報を作る → PyInstaller（onedir）→ `はじめに.txt` とライセンス文（`LICENSES\`）を入れる → zip → リポジトリの `dist\` にコピー。ライセンス文が見つからない同梱パッケージが 1 つでもあれば失敗する。版は `rotracker/__init__.py` の `__version__` が元。
+
+試すときは、リポジトリの `dist\` の zip を「すべて展開」して、展開したフォルダの `ROMarketTracker.exe` を開く。ビルドの途中でできる `%TEMP%\rotracker-build` の下の .exe は、`%TEMP%` の中にあるので「zip の中から開かれています」の案内が出て起動しない。
 
 ## 今の WSL の DB の引き継ぎ
 

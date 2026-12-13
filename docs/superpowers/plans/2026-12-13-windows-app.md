@@ -31,7 +31,7 @@
   - 版は `rotracker.__version__ = "0.1.0"`
 - モードは `tray` / `scheduler` / `manual`。初回の既定は `tray`、`autostart` は `False`。
 - 定期取得のループは、最初の回が 60 秒後、その後は前の回の開始から 3600 秒ごと。前の回が終わっていなければ、その回は見送る。
-- タスクの XML: 1 時間ごとに繰り返す（`PT1H`）。`StartWhenAvailable=true`、`MultipleInstancesPolicy=IgnoreNew`、`ExecutionTimeLimit=PT30M`、`LogonType=InteractiveToken`、`RunLevel=LeastPrivilege`。実行するのは `<exe>`、引数は `fetch`。UTF-16 LE（BOM 付き）の一時ファイルに書き、`schtasks /Create /TN "RO market tracker" /XML <file> /F` で登録する。
+- タスクの XML: 1 時間ごとに繰り返す（`PT1H`）。`StartWhenAvailable=true`、`MultipleInstancesPolicy=IgnoreNew`、`ExecutionTimeLimit=PT30M`、`LogonType=InteractiveToken`、`RunLevel=LeastPrivilege`、`DisallowStartIfOnBatteries=false`、`StopIfGoingOnBatteries=false`（バッテリーでも取得する。ユーザーの決定）。実行するのは `<exe>`、引数は `fetch`。UTF-16 LE（BOM 付き）の一時ファイルに書き、`schtasks /Create /TN "RO market tracker" /XML <file> /F` で登録する。
 - `schtasks` は `creationflags=subprocess.CREATE_NO_WINDOW` で呼び、終了コードと stderr を確かめる。
 - .exe では `config.yaml` を取り込まない。PyYAML も同梱しない。
 - 画面の文言（このとおりに使う）:
@@ -207,7 +207,7 @@
     - mode が `MODES` に無ければ `ValueError`
 
 - [ ] **Step 1: 失敗するテストを書く**
-  - `test_task_xml_escapes_and_settings`: exe が `C:\Users\太郎\R&O Tracker\ROMarketTracker.exe` のとき、XML を ElementTree で読み直す。`Command` が元の文字列に戻り、`Arguments == "fetch"`、`StartWhenAvailable == "true"`、`MultipleInstancesPolicy == "IgnoreNew"`、`ExecutionTimeLimit == "PT30M"`、`Interval == "PT1H"`、`StartBoundary` が `2026-12-13T12:01:00` の形（マイクロ秒の付いた `start` を渡しても）であること
+  - `test_task_xml_escapes_and_settings`: exe が `C:\Users\太郎\R&O Tracker\ROMarketTracker.exe` のとき、XML を ElementTree で読み直す。`Command` が元の文字列に戻り、`Arguments == "fetch"`、`StartWhenAvailable == "true"`、`MultipleInstancesPolicy == "IgnoreNew"`、`ExecutionTimeLimit == "PT30M"`、`Interval == "PT1H"`、`DisallowStartIfOnBatteries == "false"`、`StopIfGoingOnBatteries == "false"`、`StartBoundary` が `2026-12-13T12:01:00` の形（マイクロ秒の付いた `start` を渡しても）であること
   - `test_parse_task_command_round_trip`: `task_xml` の結果（日本語と `&` のパス）に `<?xml version="1.0" encoding="UTF-16"?>` の宣言を付けたものから、元のパスが返る。`Exec` の無い XML では None
   - `test_run_command_quotes`
   - `test_wanted_table`: 3 つのモード × autostart の全組み合わせ
@@ -500,6 +500,8 @@
   - `packaging/make_icon.py`: Pillow で 256/48/32/16 px の仮のアイコン `packaging/icon.ico` を作る。濃い青の地に白い「RO」
   - `packaging/version_info.py`: `__version__` から PyInstaller の版情報ファイルを作る
   - `packaging/はじめに.txt`
+  - `packaging/collect_licenses.py`
+  - `packaging/chartjs-LICENSE.txt`（Chart.js の MIT の文。npm パッケージの `LICENSE.md` から取る）
 - Modify: `README.md`
 
 **Interfaces:**
@@ -526,7 +528,7 @@
   2. `py -3.12 -m venv .venv`、`pip install -r requirements-windows.txt`
   3. `python packaging/make_icon.py`、`python packaging/version_info.py`
   4. `pyinstaller packaging/rotracker.spec --noconfirm`
-  5. `dist\ROMarketTracker\` に `はじめに.txt` をコピーする
+  5. `dist\ROMarketTracker\` に `はじめに.txt` をコピーする。`dist\ROMarketTracker\LICENSES\` に、同梱するもののライセンス文を集める（ユーザーの決定）: Python（`sys.base_prefix` の `LICENSE.txt`）、venv の中の各パッケージの `*.dist-info/LICENSE*`（pywebview・pystray・Pillow・tzdata・pythonnet・clr_loader・proxy_tools・bottle など、`pip list` の全部。PyInstaller の bootloader の例外条項のための PyInstaller の COPYING も）、Chart.js の MIT の文。`packaging/collect_licenses.py` が `<パッケージ名>.txt` の名前で書き出し、ライセンス文が見つからなかったパッケージの名前を出力して、1 つでもあれば失敗する
   6. `Compress-Archive` で `dist\ROMarketTracker-<版>.zip` を作る（版は `python -c "import rotracker; print(rotracker.__version__)"` で取る）
   7. zip をリポジトリの `dist\` にコピーする（`dist/` は `.gitignore` に足す）
   - WSL からは `powershell.exe -ExecutionPolicy Bypass -File scripts/build-windows.ps1` で呼ぶ
@@ -545,11 +547,11 @@
 - [ ] **Step 7: ビルドして、Windows で手で確かめる**（結果を PR の説明に書く）
   1. `build-windows.ps1` が zip を作る。大きさを記録する
   2. zip を展開せずに中の exe を開く → ダイアログか「Failed to load Python DLL」で止まる。どちらが出たかを記録する
-  3. 「すべて展開」した中の `はじめに.txt` の名前が化けていない。展開して開く → 窓が出る。グラフが出る。⚙ の版が `v0.1.0`。エクスプローラーのプロパティの「詳細」に版が出る
+  3. 「すべて展開」した中の `はじめに.txt` の名前が化けていない。`LICENSES\` にライセンス文がある。展開して開く → 窓が出る。グラフが出る。⚙ の版が `v0.1.0`。エクスプローラーのプロパティの「詳細」に版が出る
   4. 検索して 1 つ追加する → 取得されてグラフが出る
   5. 窓を閉じる → 固まらずにトレイに残る。トレイの「開く」で戻る。トレイの「終了」でプロセスが終わる（タスクマネージャーで確かめる）。exe をもう一度ダブルクリックしても、2 つ目は起動せず、既存の窓が前に出る
   6. 「PC の起動時に開く」をオンにする → `reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v ROMarketTracker` に `"<exe>" --minimized` が入っている。サインインし直すとトレイだけが出る
-  7. タスクスケジューラに切り替える → `schtasks /Query /TN "RO market tracker" /XML` の `Command` が exe を指している。Run の値は消えている。トレイが消える。窓を閉じるとアプリが終わる。`schtasks /Run /TN "RO market tracker"` を実行すると、コンソールの窓が出ずにログに `fetch done` が出る
+  7. タスクスケジューラに切り替える → タスクのプロパティの「条件」で、バッテリーの 2 つのチェックが外れている。 `schtasks /Query /TN "RO market tracker" /XML` の `Command` が exe を指している。Run の値は消えている。トレイが消える。窓を閉じるとアプリが終わる。`schtasks /Run /TN "RO market tracker"` を実行すると、コンソールの窓が出ずにログに `fetch done` が出る
   8. 手動だけに切り替える → タスクも Run の値も無い。ヘッダーが灰色の表示になる。窓を閉じるとプロセスが終わる
   9. フォルダを別の場所に移して開く → タスクの登録先が新しい場所に直る（タスクスケジューラのとき）
   10. 開くときに、コンソールの窓が一瞬でも出ないこと
@@ -577,3 +579,4 @@
   - PyInstaller の spec とビルドのスクリプト
   - `run_job_logged` の置き場所と時計
   - `--db` の範囲と手動のときの表示
+- 1 回目の H 1 件・S 1 件はユーザーが決めた: バッテリーでも取得する／zip にライセンス文（`LICENSES\`）を入れる。

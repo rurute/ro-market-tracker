@@ -20,6 +20,7 @@ from .api import http_get
 from .appcore import AppController, launched_from_temp, notify_existing, read_app_json, write_app_json
 from .fetch import now_jst
 from .jobloop import JobLoop
+from .logsetup import capture_app_logs
 from .paths import AppPaths
 from .registrations import OsBackend
 from .server import make_server
@@ -48,8 +49,8 @@ MB_ICONWARNING = 0x30
 MB_ICONINFORMATION = 0x40
 MB_SETFOREGROUND = 0x10000
 
-# pywebview's own minimum window size (create_window min_size default); a minimized window reports
-# a tiny size through `resized`, which must not be remembered.
+# pywebview's own minimum window size (6.2.1 create_window min_size default, webview/__init__.py:321);
+# a minimized window reports a tiny size through `resized`, which must not be remembered.
 _MIN_W, _MIN_H = 200, 100
 
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -144,7 +145,7 @@ class _WindowState:
 class _WindowPort:
     """appcore.WindowPort over a pywebview Window.
 
-    All three run on short-lived threads: hide() is called from the closing handler, during which
+    All run on short-lived threads: hide() is called from the closing handler, during which
     the WinForms GUI thread waits for the handler, so a direct call would deadlock; show() may be
     called from an HTTP request (/api/app/show), which should answer at once; destroy() is called
     from the tray menu, whose thread must not wait up to 20 s for pywebview.
@@ -163,6 +164,12 @@ class _WindowPort:
                     self._w.maximize()
                 else:
                     self._w.restore()
+            # A window hidden in the tray for hours shows old data: have the page read it again.
+            # evaluate_js waits for the page to be ready (6.2.1 window.py:436), fine on this thread.
+            try:
+                self._w.evaluate_js("window.roReload && window.roReload()")
+            except Exception:
+                log.warning("cannot ask the page to reload", exc_info=True)
 
         _in_thread("window-show", _show)
 
@@ -193,6 +200,7 @@ def _icon_image():
 
 
 def run(minimized: bool, paths: AppPaths) -> int:
+    capture_app_logs()  # before importing pywebview, so it adds no stderr handler of its own
     if launched_from_temp(sys.executable, os.environ, longpath=_long_path):
         _message(MSG_FROM_ZIP, MB_ICONWARNING)
         return 1
@@ -237,7 +245,6 @@ def run(minimized: bool, paths: AppPaths) -> int:
         port = srv.server_address[1]
         threading.Thread(target=srv.serve_forever, name="http", daemon=True).start()
         server = srv  # only once serving: shutdown() would wait forever on a server never started
-        write_app_json(paths.app_json, port, os.getpid())
         log.info("app serving at http://127.0.0.1:%d/", port)
 
         width, height = store.load().window_size
@@ -248,8 +255,10 @@ def run(minimized: bool, paths: AppPaths) -> int:
         state = _WindowState()
 
         def on_resized(width, height):
-            # pywebview (WinForms) calls this with the form's Width and Height. Remember only the
-            # normal size: not a maximized one, and not the tiny size of a minimized window.
+            # pywebview 6.x (WinForms) calls this with the form's size in logical pixels (Width and
+            # Height divided by the DPI scale, 6.2.1 winforms.py:435-438), the unit create_window
+            # takes. Remember only the normal size: not a maximized one, and not the tiny size of a
+            # minimized window.
             if state.get()[0] == "max":
                 return
             if width >= _MIN_W and height >= _MIN_H:
@@ -265,24 +274,47 @@ def run(minimized: bool, paths: AppPaths) -> int:
                 return False  # pywebview: a closing handler returning False cancels the close
             return True
 
+        def on_form_closing(sender, args):
+            # Runs after pywebview's own FormClosing handler, which cancels the close when on_closing
+            # returned False and cannot see why the form closes. Sign-out, shutdown and Task Manager
+            # must not be refused ("this app is preventing sign-out"): quit instead.
+            from webview.platforms.winforms import WinForms  # System.Windows.Forms, loaded by now
+
+            reasons = (WinForms.CloseReason.WindowsShutDown, WinForms.CloseReason.TaskManagerClosing)
+            if args.CloseReason in reasons:
+                controller.quitting = True
+                args.Cancel = False
+
+        def on_before_show(window):
+            # On the GUI thread, just after pywebview built the form (6.2.1 winforms.py:773-775) and
+            # attached its own FormClosing handler in the form's constructor (winforms.py:304).
+            # WinForms calls handlers in the order they were added, so this one runs last.
+            window.native.FormClosing += on_form_closing
+
         window.events.minimized += state.on_minimized
         window.events.maximized += state.on_maximized
         window.events.restored += state.on_restored
         window.events.resized += on_resized
         window.events.closing += on_closing
+        window.events.before_show += on_before_show
         controller.window = _WindowPort(window, state)
         if controller.quitting:
             # Quit from the tray before the GUI loop: pywebview's destroy() cannot work before start().
             return 0
+        # Only now: a second instance's /api/app/show must find controller.window set.
+        write_app_json(paths.app_json, port, os.getpid())
 
         try:
-            # With gui="edgechromium" and no WebView2 runtime, pywebview 5.x silently falls back to
+            # With gui="edgechromium" and no WebView2 runtime, pywebview 6.x silently falls back to
             # MSHTML instead of raising, so check its renderer choice first.
             from webview.platforms import winforms
 
             if not winforms.is_chromium:
                 raise RuntimeError("WebView2 runtime not found (pywebview would fall back to MSHTML)")
-            webview.start(gui="edgechromium")
+            # private_mode=True would put the WebView2 profile in a temp folder that is left behind
+            # whenever the app is killed; keep one fixed profile in the data folder instead.
+            webview.start(gui="edgechromium", private_mode=False,
+                          storage_path=str(paths.data_dir / "webview"))
         except Exception:
             log.exception("cannot start the window")
             _message(MSG_NO_WEBVIEW2, MB_ICONERROR)

@@ -61,7 +61,7 @@ README.md                   # 変更（Task 2）
 **Interfaces:**
 - Produces（`module.exports` と `window.ROAgg` に追加）:
   - `compactNumber(v: number) -> string`: Global Constraints の規則。負の数は来ない前提でよいが、0 は `"0"`。丸めた結果が 1,000 に繰り上がったら次の単位にする（999,999 → `"1M"`、999,500 → `"1M"`、999,499 → `"999K"`）
-  - `axisTickFormatter(tickValues: number[]) -> (v: number) => string`: 実際に描く目盛りの値すべてから決める。単位は目盛りの絶対値の最大で 1 つ決める（1e9 以上なら G、1e6 以上なら M、1e3 以上なら K、それ未満は単位なし）。小数の桁数は、0 でない各目盛りについて「`v / unit` を有効数字 3 桁に丸め、末尾の 0 を取ったときの小数の桁数」を求め、その最大（3 で打ち切り）とする。すべての目盛りをこの単位・この桁数で出す（どの目盛りも有効数字 3 桁より削られず、桁がそろう）。`v === 0` は `"0"`
+  - `axisTickFormatter(tickValues: number[]) -> (v: number) => string`: 実際に描く目盛りの値すべてから決める。単位は目盛りの絶対値の最大で 1 つ決める（1e9 以上なら G、1e6 以上なら M、1e3 以上なら K、それ未満は単位なし）。小数の桁数は、0 でない各目盛りについて「`v / unit` を有効数字 3 桁に丸め、末尾の 0 を取ったときの小数の桁数」を求め、その最大とする（打ち切らない）。すべての目盛りをこの単位・この桁数で出す（どの目盛りも有効数字 3 桁より削られず、桁がそろう）。Task 2 で軸の両端の半端な目盛りを描かない（`includeBounds: false`）ので、渡される目盛りはそろった間隔の値だけになり、桁数は小さく収まる`v === 0` は `"0"`
   - `selectionLabel(sel: {refine, enchant, grade, card}, grades) -> string`: 各値は `Set` または `null`（null・空 = 条件なし）。条件が 1 つも無ければ `"すべて"`。あれば「精錬・エンチャ・超越・カード」の順に、選んだ値を「/」でつないで「・」で並べる。精錬 `+7`、エンチャ `エンチャあり` / `エンチャなし`、超越 0 は `超越なし`・それ以外は `★N`、カード `カードあり` / `カードなし`。例: `{refine: {9}, enchant: {1}, grade: {0}, card: null}` → `"+9・エンチャあり・超越なし"`、`{refine: {7, 8}, …null}` → `"+7/+8"`
 
 - [ ] **Step 1: 失敗するテストを書く**（`tests/js/aggregate.test.mjs` に追加）
@@ -72,6 +72,7 @@ README.md                   # 変更（Task 2）
   - `axisTickFormatter([1.25e9, 1.5e9])`: 1.25e9 → `"1.25G"`、1.5e9 → `"1.50G"`
   - `axisTickFormatter([3e8, 3.5e8, 4e8])`: 3.5e8 → `"350M"`
   - `axisTickFormatter([400, 500, 800])`: 500 → `"500"`
+  - `axisTickFormatter([6e4, 5e8, 1e9])`（打ち切らないことの確認）: 6e4 → `"0.00006G"`、5e8 → `"0.50000G"`
   - `selectionLabel`: 上の 2 例、全部 null → `"すべて"`、`{card: new Set([1])}`（他は null）→ `"カードあり"`、`{grade: new Set([1])}` → `"★1"`
 - [ ] **Step 2: 失敗を確かめる** `node --test tests/js/aggregate.test.mjs` → 新しいテストが FAIL（関数が無い）
 - [ ] **Step 3: 実装する**
@@ -93,7 +94,7 @@ README.md                   # 変更（Task 2）
   - 状態: `state = { view: "short" | "long", selected: item_id, filters: Map<item_id, {refine, enchant, grade, card}> }`。開いたとき、各アイテムの `filters` は `topCombos` の先頭（2 件以上あるときだけ。カードは null）、それ以外は全部 null
   - `selected` は `location.hash` の `#item-<ID>` が `data.items` にあればそれ、無ければ先頭。タイルを押したら `history.replaceState` で hash を更新し、詳細を描き直す（ページの再読み込みはしない）
   - タイル（spec §3）: 名前、装備なら `selectionLabel`、直近の価格（`compactNumber`、カード除外なら「（カード除外）」）と日時、7 日線・28 日線（値・矢印・変化率、無いときは今の「データなし」「データ X 日分」の文言）、小さな線（見方の期間の 7 日線。Chart.js でも SVG でもよい）、バッジ、問題があれば警告の印。取引が無ければ「データなし」だけ
-  - 詳細（spec §4）: 名前と短期の線の関係、絞り込みのチップ（押すと `state.filters` を変え、タイルと詳細を描き直す）、数字のカード 4 つ、グラフ（縦軸の目盛りは、Chart.js の `ticks.callback(value, index, ticks)` の第 3 引数 `ticks` の値すべて（`ticks.map(t => t.value)`。軸の両端の、間隔のそろわない目盛りも含む）を `axisTickFormatter` に渡して作った関数で出す）、組み合わせの表（`<details>`、最初は閉じる。行を押すと今と同じく絞り込み、カードは解除）
+  - 詳細（spec §4）: 名前と短期の線の関係、絞り込みのチップ（押すと `state.filters` を変え、タイルと詳細を描き直す）、数字のカード 4 つ、グラフ（縦軸の目盛りは、Chart.js の `ticks.callback(value, index, ticks)` の第 3 引数 `ticks` の値すべて（`ticks.map(t => t.value)`）を `axisTickFormatter` に渡して作った関数で出す。縦軸に `ticks: { includeBounds: false }` を指定し、軸の両端（`axisRange` の半端な min・max）には目盛りを描かない。軸の表示範囲は `axisRange` のまま変えない）、組み合わせの表（`<details>`、最初は閉じる。行を押すと今と同じく絞り込み、カードは解除）
   - 見方の切り替えは、全タイルの小さな線と詳細のグラフを描き直す
   - 線の色は `{3: …, 7: …, 28: …}` で固定。帯の点に本当の値（`real`）を持たせ、ツールチップは `real` を出す
 
@@ -105,7 +106,7 @@ README.md                   # 変更（Task 2）
   - `#item-999999`・`#item-abc`・hash なしで開くと先頭のアイテムが開き、コンソールにエラーが無い
   - アイテム A で絞り込みを変え、B に切り替えて A に戻ると、A の絞り込みが残っている。B を選んでも A のタイルの数字は変わらない
   - 「中長期」に切り替えると、タイルの小さな線と詳細のグラフが変わる。7 日線の色は短期と同じ
-  - 縦軸の目盛りが K・M・G で、同じ軸で単位と桁がそろっている。点のツールチップが正確な値（`z` 付きのカンマ区切り）
+  - 縦軸の目盛りが K・M・G で、同じ軸で単位と桁がそろっている。目盛りの値がすべて間隔の倍数で（`Chart.getChart(canvas).scales.y.ticks` の隣り合う差が等しい）、`0.000G` のように値が消えた目盛りが無い。点のツールチップが正確な値（`z` 付きのカンマ区切り）
   - Review Focus 2・4・5: 取引の無い ID（例 1）を加えた 6 アイテムの設定と、失敗の `fetch_runs` を 1 件入れたコピーの DB で作ったレポートで、「データなし」のタイル、赤い見出しの行と開いた状態の表、タイルの警告の印、タイルの折り返しを確かめる
   - コンソールに、favicon の 404 以外のエラーが無い
 - [ ] **Step 4: コミット** `feat: dashboard layout with tiles, detail panel and K/M/G numbers`

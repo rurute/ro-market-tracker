@@ -109,6 +109,7 @@ README.md
 - Produces:
   - `@dataclass(frozen=True) class Trade`。フィールドは `item_id: int, item_name: str | None, world_id: int, world: str | None, log_date: str, price_total: int, item_count: int, unit_price: float, refining_level: int, grade_level: int, card_flag: int, card1..card4: str | None, rand_option1..rand_option5: str | None, attribute_stone: str | None, star_piece: str | None, mapname: str | None, make_flag: int`（spec「保存」の列と同じ名前・順）
   - `class BadTradeRow(ValueError)`
+  - `parse_log_date(value: object) -> str | None`: `log_date` の値だけを解釈する。下の規則で `"YYYY-MM-DDTHH:MM:SS"` にし、解釈できなければ `None`。`normalize_trade` もこれを使う。取りこぼしの判定（Task 5）は、他の項目が壊れた行も含めて、応答の全行の `log_date` からこれで最古を求める
   - `normalize_trade(raw: dict, item_id: int) -> Trade`
   - `assign_trade_keys(trades: list[Trade]) -> list[tuple[str, Trade]]`: キーは `"<sha256 の16進>:<番号>"`
 
@@ -153,7 +154,7 @@ README.md
     - 失敗したら `sleep(5)` の後に 1 回だけやり直す。2 回とも失敗したら、最後の原因を文に含めて `FetchError` を出す
 
 - [ ] **Step 1: 失敗するテストを書く** `tests/test_api.py`（`get` と `sleep` は偽物を渡す）
-  - `test_returns_list`: `item_25865.json` の中身を返す `get` → 1000 件。`get` に渡った URL が `API_URL.format(item_id=25865)` と一致する
+  - `test_returns_list`: `item_25865.json` の中身を返す `get` → 1000 件。`get` に渡った URL が、spec の「データ元」から書き起こした文字列 `"https://rotool.gungho.jp/item_trade_log_filtered_search/?item_id=25865&make_flag=0"` と一致する（`API_URL` を使って期待値を作らない）
   - `test_none_is_empty`: `none.json` → `[]`
   - `test_retry_then_success`: 1 回目に `URLError`、2 回目に正常 → リストが返る。`sleep` は `[5]` で 1 回だけ呼ばれる
   - `test_html_response_fails`: 2 回とも `b"<!DOCTYPE html>..."` → `FetchError`。`get` は 2 回呼ばれる
@@ -182,12 +183,12 @@ README.md
   - `@dataclass class RunRecord: run_started_at: str; item_id: int; status: str; received: int; inserted: int; skipped: int; gap: str; error: str | None`
   - `record_run(conn, run: RunRecord) -> None`
   - `FULL_RESPONSE_SIZE = 1000`、`GAP_NONE = "none"`、`GAP_POSSIBLE = "possible_gap"`、`GAP_AMBIGUOUS = "ambiguous_boundary"`
-  - `check_gap(received: int, oldest_log_date: str | None, stored_latest: str | None) -> str`: `received != 1000` か `stored_latest is None` なら `none`。それ以外は、最古のほうが新しければ `possible_gap`、同じなら `ambiguous_boundary`、古ければ `none`
+  - `check_gap(received: int, oldest_log_date: str | None, stored_latest: str | None) -> str`: `received != 1000` か `stored_latest is None` なら `none`。`oldest_log_date is None`（応答のどの行の `log_date` も解釈できない）なら、重なりを確かめられないので `possible_gap`。それ以外は、最古のほうが新しければ `possible_gap`、同じなら `ambiguous_boundary`、古ければ `none`
 
 - [ ] **Step 1: 失敗するテストを書く** `tests/test_db.py`（一時ディレクトリの DB を使う）
   - `test_insert_twice_no_growth`: `item_25865.json` を正規化・キー付けして 2 回入れる → 1 回目は 1000、2 回目は 0。行数は 1000
   - `test_latest_log_date`: 上の後で `latest_log_date(conn, 25865) == "2026-12-13T10:55:39"`。他の ID は `None`
-  - `test_check_gap_four_cases`: 1000 件で最古 `T12` と保存済み `T11` → `possible_gap`、同じ → `ambiguous_boundary`、最古 `T10` → `none`、保存済み `None` → `none`。999 件で最古が新しい → `none`
+  - `test_check_gap_four_cases`: 1000 件で最古 `T12` と保存済み `T11` → `possible_gap`、同じ → `ambiguous_boundary`、最古 `T10` → `none`、保存済み `None` → `none`。999 件で最古が新しい → `none`。1000 件で最古 `None`・保存済み `T11` → `possible_gap`
   - `test_boundary_undercount_documented`: 同じ内容 3 件を入れ、次に同じ内容 4 件を入れる → 行数は 4（spec の「最大の件数」の挙動）
   - `test_concurrent_connections_no_duplicates`: 同じファイルに 2 つの `connect` で同じ `keyed` を入れる → 行数は 1000
   - `test_record_run_roundtrip`: `record_run` の後、`fetch_runs` に 1 行あり、値が一致する
@@ -209,7 +210,7 @@ README.md
 - Consumes: `load_config`（1）、`normalize_trade`・`assign_trade_keys`・`BadTradeRow`（2）、`fetch_trades`・`FetchError`（3）、`connect`・`insert_trades`・`latest_log_date`・`check_gap`・`record_run`・`RunRecord`（4）
 - Produces:
   - `now_jst() -> str`: `datetime.now(ZoneInfo("Asia/Tokyo"))` を `%Y-%m-%dT%H:%M:%S` にする
-  - `fetch_item(conn, item: ItemConfig, run_started_at: str, get, sleep) -> RunRecord`: 次の順に処理する。取得 → 各行を正規化（`BadTradeRow` は飛ばして `skipped` に数え、WARNING ログ）→ `stored_latest = latest_log_date(...)` → `check_gap(len(raw), 正規化できた行の最古の log_date, stored_latest)` → キー付けと挿入 → 記録。`FetchError` なら `status="error"`、`error=str(e)`、件数は 0。`gap` が `none` 以外なら WARNING ログ
+  - `fetch_item(conn, item: ItemConfig, run_started_at: str, get, sleep) -> RunRecord`: 次の順に処理する。取得 → 各行を正規化（`BadTradeRow` は飛ばして `skipped` に数え、WARNING ログ）→ `stored_latest = latest_log_date(...)` → `check_gap(len(raw), 応答の全行の log_date を parse_log_date で解釈した中の最古（正規化に失敗した行も含める）, stored_latest)` → キー付けと挿入 → 記録。`FetchError` なら `status="error"`、`error=str(e)`、件数は 0。`gap` が `none` 以外なら WARNING ログ
   - `run_fetch(conn, items: list[ItemConfig], get=http_get, sleep=time.sleep, interval: float = 2.0, now=now_jst) -> list[RunRecord]`: アイテムを順に処理する。2 件目以降は前に `sleep(interval)` を入れる。1 件の例外で止めない
   - `cli fetch`: 設定を読む → `run_fetch` → `report.write_report`（Task 6 で接続。この Task では呼ばない）。`run_fetch` と `write_report` の間は、将来の通知の「判定」を差し込む位置になる（spec「将来の通知」）。今回は何も置かないが、`run_fetch` の戻り値（`RunRecord` の一覧）をこの位置で受け取れる形にしておく。終了コードは、全件 `ok` なら 0、1 件でも `error` なら 1、設定エラーなら 2。各アイテムについて INFO で `item=<id> status=… received=… inserted=… skipped=… gap=…` を 1 行ずつ出す
 
@@ -217,6 +218,7 @@ README.md
   - `test_two_items_ok`: 2 アイテム → 2 件の `RunRecord` が `ok`、`inserted == 1000`。`sleep` の呼び出しに `2.0` が 1 回含まれる
   - `test_second_run_inserts_nothing`: 同じ取得を 2 回 → 2 回目の `inserted == 0`、`gap == "none"`
   - `test_possible_gap_recorded`: DB に `log_date` が fixture の最古より前の取引を 1 件だけ入れておき、1000 件の fixture を取得 → `gap == "possible_gap"`。`fetch_runs` にも記録される
+  - `test_gap_uses_raw_oldest_even_if_row_bad`: `item_25865.json` の最古の行（`log_date` は `2026-11-29 01:13:43.000`）の `price` を `"abc"` にして返す。DB には `log_date == "2026-11-29T01:13:43"` の取引を 1 件だけ入れておく → `gap == "ambiguous_boundary"`、`skipped == 1`（壊れた行の時刻も境界の判定に使う）
   - `test_bad_row_skipped`: fixture の 1 行の `log_date` を消して返す → `status == "ok"`、`skipped == 1`、`inserted == 999`
   - `test_network_down_all_items`: `get` が常に `URLError` → 全アイテムが `error` で記録され、処理は最後まで進む
   - `test_html_for_one_item_others_continue`: 1 つ目のアイテムだけ HTML を返す → 1 つ目は `error`、2 つ目は `ok`
@@ -266,9 +268,9 @@ README.md
   - `tests/js/aggregate.test.mjs`（`node:test`）
     - `dailyStats`: 同じ日の単価 `[1, 3, 2]` → median 2、min 1、max 3、count 3。`[1, 2, 3, 4]` → median 2.5。2 日分 → 日付の昇順
     - `filterTrades`: `days: 14` で 15 日前の取引が落ちる。`refine: new Set([7])` で精錬値 7 だけが残る。`card: new Set([1])` でカードありだけが残る。すべて null → 全件
-- [ ] **Step 2: 実行して失敗を確かめる** `python3 -m unittest tests.test_report -v` と `node --test tests/js/` → FAIL
+- [ ] **Step 2: 実行して失敗を確かめる** `python3 -m unittest tests.test_report -v` と `node --test tests/js/aggregate.test.mjs` → FAIL
 - [ ] **Step 3: `report.py` とアセットを実装し、`cli.py` に `report` を追加して `fetch` の最後から呼ぶ**
-- [ ] **Step 4: 実行して通ることを確かめる** `python3 -m unittest discover -s tests -v` と `node --test tests/js/` → 全件 OK
+- [ ] **Step 4: 実行して通ることを確かめる** `python3 -m unittest discover -s tests -v` と `node --test tests/js/aggregate.test.mjs` → 全件 OK
 - [ ] **Step 5: ブラウザで見た目を確かめる。** fixture の DB で `out/report.html` を作り、playwright-cli で開いてスクリーンショットを撮る。次を目で確かめる。2 つのグラフが描かれている。期間を切り替えると線が変わる。470469 で精錬値 7 にチェックを入れると点が減る。ブラウザのコンソールにエラーが出ていない
 - [ ] **Step 6: コミット** `feat: HTML report with filters and status header`
 
@@ -288,8 +290,8 @@ README.md
   - `README.md`: 目的、必要なもの（WSL の Ubuntu、`python3`、`python3-yaml`）、`config.yaml` の書き方（アイテム ID は公式ツールの URL `/item/<ID>/0/` から取る）、コマンド（`fetch`・`report`・終了コード 0/1/2）、レポートの開き方（Windows から `\\wsl$\Ubuntu\home\rurute\workspaces\ro-market-tracker\out\report.html`）、定期実行の登録と解除（`Unregister-ScheduledTask -TaskName "RO market tracker"`）、ログと DB の場所、取りこぼしの判定の意味（spec の要約）、データは個人利用にとどめること
 
 - [ ] **Step 1: 2 つのスクリプトを書く**
-- [ ] **Step 2: 実地で 1 回取得する。** `scripts/run-fetch.sh` を WSL から直接実行する。終了コードが 0 であること、`data/market.db` の 2 アイテムに各 1000 件前後があること、`out/report.html` が作られること、`logs/<今日>.log` に 2 アイテム分の行があることを確かめる（公式サイトへの実際のアクセスはこの 1 回の 2 リクエストだけ）
-- [ ] **Step 3: もう 1 回実行する。** `inserted` が小さい値（新しく出た取引の数）で、`gap=none` であることをログで確かめる
+- [ ] **Step 2: 実地で 1 回取得する。** `scripts/run-fetch.sh` を WSL から直接実行する。終了コードが 0 であること、`data/market.db` の 2 アイテムに各 1000 件前後があること、`out/report.html` が作られること、`logs/<今日>.log` に 2 アイテム分の行があることを確かめる（公式サイトへの実際のアクセスは、この Step と Step 3 の 2 回の実行で、合計 4 リクエスト。リトライが起きれば最大 8。これ以外には実アクセスしない）
+- [ ] **Step 3: もう 1 回実行する（実アクセスの 2 回目で最後）。** `inserted` が小さい値（新しく出た取引の数）で、`gap=none` であることをログで確かめる
 - [ ] **Step 4: タスクの登録は自動で行わない。** Windows の設定を変えるので、ユーザーに確認を取ってから `powershell.exe -ExecutionPolicy Bypass -File scripts/register-task.ps1` を実行する。登録したら `Get-ScheduledTask -TaskName "RO market tracker" | Get-ScheduledTaskInfo` で次回の実行時刻を確かめる
 - [ ] **Step 5: README を書く**
 - [ ] **Step 6: コミット** `feat: scheduler scripts and README`

@@ -41,14 +41,22 @@ def _fetch_once(url: str, get: Callable[[str], bytes]) -> list[dict]:
     return data
 
 
-def fetch_trades(
-    item_id: int,
+def fetch_json_list(
+    url: str,
     get: Callable[[str], bytes] = http_get,
     sleep: Callable[[float], None] = time.sleep,
-) -> list[dict]:
-    url = API_URL.format(item_id=item_id)
+) -> list:
+    """GET a JSON list ("none" means empty), retrying once after a short wait."""
     try:
         return _fetch_once(url, get)
     except FetchError:
         sleep(RETRY_WAIT_SECONDS)
     return _fetch_once(url, get)
+
+
+def fetch_trades(
+    item_id: int,
+    get: Callable[[str], bytes] = http_get,
+    sleep: Callable[[float], None] = time.sleep,
+) -> list[dict]:
+    return fetch_json_list(API_URL.format(item_id=item_id), get, sleep)

@@ -31,24 +31,14 @@
 
 ## ビルド
 
-Windows で `dist\ROMarketTracker-<版>.zip` を作る。PyInstaller は WSL から Windows 用の .exe を作れないので、Windows 側の Python でビルドする。
+`ROMarketTracker-<版>.zip` は GitHub Actions（`.github/workflows/build-windows.yml`）が Windows の上で作る。手元の Windows に Python は要らない。PyInstaller は WSL から Windows 用の .exe を作れないため。
 
-### 1. Windows に Python を入れる（1 回だけ）
+- **試しに作る**: GitHub の Actions タブ → `build-windows` → 「Run workflow」。終わったら、その実行の「Artifacts」から `ROMarketTracker-zip` をダウンロードする（zip がもう 1 段 zip に包まれている）。
+- **リリースする**: `rotracker/__init__.py` の `__version__` を上げて commit し、同じ版のタグを push する（例 `git tag v0.1.0 && git push origin v0.1.0`）。タグと `__version__` が違えば止まる。通れば、そのタグの GitHub Release に zip が付く。
 
-1. python.org から Windows 用の Python 3.12（64 bit）を入れる。「Add python.exe to PATH」は付けない
-2. `py -3.12 --version` が `Python 3.12.x` を返すことを確かめる
+ワークフローの流れ: Windows でテスト（`python -m unittest discover -s tests`）→ `scripts/build-windows.ps1 -PythonExe <Python 3.12>`。スクリプトは、リポジトリを `%TEMP%\rotracker-build` へ `robocopy` でコピー → venv を作って `requirements-windows.txt`（版を固定）を入れる → アイコンと版情報を作る → PyInstaller（onedir）→ `はじめに.txt` とライセンス文（`LICENSES\`）を入れる → zip（`packaging/make_zip.py`。日本語のファイル名を UTF-8 で書く）→ リポジトリの `dist\` にコピー。ライセンス文が見つからない同梱パッケージが 1 つでもあれば失敗する。
 
-### 2. ビルドする
-
-リポジトリ直下から（WSL からでも、PowerShell からでも同じ）:
-
-```bash
-powershell.exe -ExecutionPolicy Bypass -File scripts/build-windows.ps1
-```
-
-流れ: リポジトリを `%TEMP%\rotracker-build` へ `robocopy` でコピー（WSL のパスから直接ビルドすると遅く、壊れることがあるため）→ venv を作って `requirements-windows.txt`（版を固定）を入れる → アイコンと版情報を作る → PyInstaller（onedir）→ `はじめに.txt` とライセンス文（`LICENSES\`）を入れる → zip → リポジトリの `dist\` にコピー。ライセンス文が見つからない同梱パッケージが 1 つでもあれば失敗する。版は `rotracker/__init__.py` の `__version__` が元。
-
-試すときは、リポジトリの `dist\` の zip を「すべて展開」して、展開したフォルダの `ROMarketTracker.exe` を開く。ビルドの途中でできる `%TEMP%\rotracker-build` の下の .exe は、`%TEMP%` の中にあるので「zip の中から開かれています」の案内が出て起動しない。
+Python 3.12 のある Windows なら、手元でも同じスクリプトで作れる（`-PythonExe` を省くと `py -3.12`）: `powershell.exe -ExecutionPolicy Bypass -File scripts/build-windows.ps1`。その場合、試すのはリポジトリの `dist\` の zip を「すべて展開」したもの。`%TEMP%\rotracker-build` の下の .exe は `%TEMP%` の中にあるので「zip の中から開かれています」の案内が出て起動しない。
 
 ## 今の WSL の DB の引き継ぎ
 

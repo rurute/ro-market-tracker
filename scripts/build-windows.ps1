@@ -1,6 +1,11 @@
-﻿# Build dist\ROMarketTracker-<version>.zip. Run on Windows (needs Python 3.12 as `py -3.12`).
+﻿# Build dist\ROMarketTracker-<version>.zip. Run on Windows. Normally run by GitHub Actions
+# (.github/workflows/build-windows.yml); locally it needs Python 3.12 as `py -3.12`.
 #   WSL:  powershell.exe -ExecutionPolicy Bypass -File scripts/build-windows.ps1
 # Save this file as UTF-8 with BOM (Windows PowerShell 5.1 reads BOM-less files as cp932).
+param(
+    # Python 3.12 used to create the build venv. CI passes setup-python's python.exe.
+    [string]$PythonExe = ''
+)
 $ErrorActionPreference = 'Stop'
 
 function Check-Exit([string]$what) {
@@ -19,7 +24,8 @@ $global:LASTEXITCODE = 0
 Set-Location $Work
 
 # 2. venv and pinned dependencies
-py -3.12 -m venv --clear .venv; Check-Exit 'py -3.12 -m venv'
+if ($PythonExe) { & $PythonExe -m venv --clear .venv } else { py -3.12 -m venv --clear .venv }
+Check-Exit 'create venv'
 $Py = Join-Path $Work '.venv\Scripts\python.exe'
 & $Py -m pip install -r requirements-windows.txt; Check-Exit 'pip install'
 
@@ -41,8 +47,8 @@ foreach ($p in 'ROMarketTracker.exe', 'LICENSES') {
 # 6. zip
 $Version = (& $Py -c "import rotracker; print(rotracker.__version__)").Trim(); Check-Exit 'read version'
 $Zip = Join-Path $Work "dist\ROMarketTracker-$Version.zip"
-if (Test-Path $Zip) { Remove-Item $Zip }
-Compress-Archive -Path $App -DestinationPath $Zip
+# zipfile writes UTF-8 entry names; Compress-Archive (PS 5.1) would use the system code page.
+& $Py packaging\make_zip.py $App $Zip; Check-Exit 'make_zip.py'
 
 # 7. Copy the zip back into the repository's dist\
 $Out = Join-Path $Repo 'dist'

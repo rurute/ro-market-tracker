@@ -4,9 +4,8 @@
 
 ## 準備
 
-1. python.org から Windows 用の Python 3.12（64 bit）を入れる。`py -3.12 --version` で確かめる。
-2. WSL から `powershell.exe -ExecutionPolicy Bypass -File scripts/build-windows.ps1` を実行する。リポジトリの `dist\ROMarketTracker-0.1.0.zip` ができる。zip の大きさを書き留める。
-3. 確かめるのは、その zip を展開したものにする（`%TEMP%\rotracker-build` の中の exe は「zip の中から」と判定される）。
+1. GitHub Actions の `build-windows` を「Run workflow」で動かす（README の「ビルド」）。Windows でのテストとビルドが通ったことを確かめ、Artifacts の `ROMarketTracker-zip` をダウンロードする。中の `ROMarketTracker-0.1.0.zip` の大きさを書き留める。
+2. 確かめるのは、その zip を展開したもの。
 
 ## 確認する項目
 

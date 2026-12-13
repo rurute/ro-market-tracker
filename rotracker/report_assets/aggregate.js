@@ -228,7 +228,7 @@
   }
 
   // One unit and one number of decimals for every tick on an axis, chosen so that no tick
-  // loses digits below 3 significant figures (dashboard plan, Task 1).
+  // loses the digits that tell it from its neighbours.
   function axisTickFormatter(tickValues) {
     const maxAbs = Math.max(0, ...tickValues.map((v) => Math.abs(v)));
     const found = UNITS.find(([u]) => maxAbs >= u);
@@ -239,6 +239,17 @@
       if (v === 0) continue;
       decimals = Math.max(decimals, decimalsOf(Number((v / unit).toPrecision(3))));
     }
+    // The axis step can need more digits than 3 significant figures (1.200G, 1.205G, ...).
+    // Use the most common gap between ticks, so an uneven end tick does not set it.
+    const sorted = [...tickValues].sort((a, b) => a - b);
+    const gaps = new Map();
+    for (let i = 1; i < sorted.length; i++) {
+      const g = Number(((sorted[i] - sorted[i - 1]) / unit).toPrecision(12));
+      if (g > 0) gaps.set(g, (gaps.get(g) || 0) + 1);
+    }
+    let step = null;
+    for (const [g, n] of gaps) if (step == null || n > gaps.get(step) || (n === gaps.get(step) && g < step)) step = g;
+    if (step != null) decimals = Math.max(decimals, decimalsOf(step));
     return (v) => (v === 0 ? "0" : (v / unit).toFixed(decimals) + suffix);
   }
 

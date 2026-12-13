@@ -228,3 +228,11 @@ test("selectionLabel", () => {
   assert.equal(selectionLabel({ ...none, card: new Set([1]) }), "カードあり");
   assert.equal(selectionLabel({ ...none, grade: new Set([1]) }), "★1");
 });
+
+test("axisTickFormatter keeps step digits beyond 3 significant figures", () => {
+  const ticks = [1.2e9, 1.205e9, 1.21e9];
+  const f = A.axisTickFormatter(ticks);
+  assert.deepEqual(ticks.map(f), ["1.200G", "1.205G", "1.210G"]);
+  const k = [12000, 12050, 12100];
+  assert.deepEqual(k.map(A.axisTickFormatter(k)), ["12.00K", "12.05K", "12.10K"]);
+});

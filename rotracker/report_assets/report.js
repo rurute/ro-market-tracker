@@ -199,9 +199,13 @@
 
   function select(id) {
     state.selected = id;
-    history.replaceState(null, "", `#item-${id}`);
     renderTiles();
     renderDetail();
+    try {
+      history.replaceState(null, "", `#item-${id}`);
+    } catch (e) {
+      // A browser that refuses this on file:// only loses the selection on reload.
+    }
   }
 
   function chips(m) {

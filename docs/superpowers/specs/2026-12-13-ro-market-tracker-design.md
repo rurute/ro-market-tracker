@@ -146,3 +146,4 @@ Codex（`codex exec`、read-only、ephemeral）による独立レビュー。要
   - スケジューラ、表示、実装の正しさは評価の対象外。
   - brainstorming での HUMAN の決定は Claude Code が列挙したもので、漏れがありうる。
 - APPROVE は、文書が要求源と整合しているというレビュアの判定である。実装済み・テスト成功・HUMAN の承認のどれでもない。
+- HUMAN の工程承認: 「承認します、実装計画に進んでください」（2026-12-13、承認時の HEAD c6f0287）

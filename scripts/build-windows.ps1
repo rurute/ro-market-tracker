@@ -19,7 +19,7 @@ $global:LASTEXITCODE = 0
 Set-Location $Work
 
 # 2. venv and pinned dependencies
-py -3.12 -m venv .venv; Check-Exit 'py -3.12 -m venv'
+py -3.12 -m venv --clear .venv; Check-Exit 'py -3.12 -m venv'
 $Py = Join-Path $Work '.venv\Scripts\python.exe'
 & $Py -m pip install -r requirements-windows.txt; Check-Exit 'pip install'
 
@@ -34,6 +34,9 @@ $Py = Join-Path $Work '.venv\Scripts\python.exe'
 $App = Join-Path $Work 'dist\ROMarketTracker'
 Copy-Item (Join-Path $Work 'packaging\*.txt') $App -Include '*.txt' -Exclude 'chartjs-LICENSE.txt', 'version_info.txt'
 & $Py packaging\collect_licenses.py (Join-Path $App 'LICENSES'); Check-Exit 'collect_licenses.py'
+foreach ($p in 'ROMarketTracker.exe', 'LICENSES') {
+    if (-not (Test-Path (Join-Path $App $p))) { throw "missing in build output: $p" }
+}
 
 # 6. zip
 $Version = (& $Py -c "import rotracker; print(rotracker.__version__)").Trim(); Check-Exit 'read version'

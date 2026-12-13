@@ -16,6 +16,8 @@ from .registrations import Backend, reconcile, switch
 from .server import AppHooks
 from .settings import SettingsStore
 
+MSG_SHUTTING_DOWN = "設定を変えられませんでした: 終了中です"
+
 
 class WindowPort(Protocol):
     def show(self) -> None: ...
@@ -51,6 +53,7 @@ class AppController:
         self.quitting = False
         self._tray: TrayPort | None = None
         self._lock = threading.RLock()
+        self._shut_down = False  # set first in shutdown(): no loop or tray may start after it
 
     def startup(self, minimized: bool) -> bool:
         """Returns True when the window should be shown."""
@@ -63,6 +66,8 @@ class AppController:
             return not minimized
 
     def _apply_runtime(self, mode: str) -> None:
+        if self._shut_down:
+            return
         if mode in ("tray", "manual"):
             self.loop.start()
         elif self.loop.running:
@@ -78,12 +83,16 @@ class AppController:
 
     def _set_settings(self, mode: str, autostart: bool) -> dict:
         with self._lock:
+            if self._shut_down:
+                return {"ok": False, "error": MSG_SHUTTING_DOWN, "warnings": []}
             try:
                 r = switch(self.backend, self.store, mode, autostart, self.exe)
             except ValueError as e:
                 return {"ok": False, "error": str(e), "warnings": []}
             if r.ok:
                 self._apply_runtime(mode)
+                # A switch reconciles every registration again, so its warnings replace the old ones.
+                self.warnings = list(r.warnings)
             return {"ok": r.ok, "error": r.error, "warnings": list(r.warnings)}
 
     def _get_settings(self) -> dict:
@@ -96,13 +105,6 @@ class AppController:
                 "warnings": list(self.warnings),
             }
 
-    def _set_with_warnings(self, mode: str, autostart: bool) -> dict:
-        result = self._set_settings(mode, autostart)
-        if result["ok"] and result["warnings"]:
-            with self._lock:
-                self.warnings = self.warnings + [w for w in result["warnings"] if w not in self.warnings]
-        return result
-
     def show(self) -> None:
         w = self.window
         if w is not None:
@@ -112,7 +114,7 @@ class AppController:
         return AppHooks(
             fetch_mode=lambda: self.store.load().mode,
             get_settings=self._get_settings,
-            set_settings=self._set_with_warnings,
+            set_settings=self._set_settings,
             show=self.show,
             open_data_dir=lambda: self.open_dir(self.paths.data_dir),
         )
@@ -131,6 +133,7 @@ class AppController:
             w.destroy()
 
     def shutdown(self) -> None:
+        self._shut_down = True
         with self._lock:
             self.loop.stop()
             tray, self._tray = self._tray, None

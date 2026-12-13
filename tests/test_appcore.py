@@ -143,11 +143,52 @@ class SwitchTests(Base):
     def test_switch_warnings_merged(self):
         c = self.ctl("tray", backend=FakeBackend(task="old", fail={"delete_task"}))
         c.startup(False)
-        before = list(c.warnings)
+        self.assertEqual(len(c.warnings), 1)
         r = c.hooks().set_settings("manual", False)
         self.assertTrue(r["ok"])
         self.assertTrue(r["warnings"])
-        self.assertEqual(c.hooks().get_settings()["warnings"][:len(before)], before)
+        # A successful switch reconciles everything again: its warnings replace the old ones.
+        self.assertEqual(c.hooks().get_settings()["warnings"], r["warnings"])
+        self.assertEqual(c.warnings, r["warnings"])
+
+    def test_switch_success_without_warnings_clears_old_warnings(self):
+        c = self.ctl("tray", backend=FakeBackend(task="old", fail={"delete_task"}))
+        c.startup(False)
+        self.assertEqual(len(c.warnings), 1)
+        c.backend.fail.clear()
+        r = c.hooks().set_settings("manual", False)
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["warnings"], [])
+        self.assertEqual(c.hooks().get_settings()["warnings"], [])
+
+    def test_switch_failure_keeps_old_warnings(self):
+        c = self.ctl("tray", backend=FakeBackend(task="old", fail={"delete_task"}))
+        c.startup(False)
+        before = list(c.warnings)
+        c.backend.fail.add("create_task")
+        r = c.hooks().set_settings("scheduler", False)
+        self.assertFalse(r["ok"])
+        self.assertEqual(c.hooks().get_settings()["warnings"], before)
+
+    def test_set_settings_after_shutdown_does_nothing(self):
+        c = self.ctl("tray")
+        c.startup(False)
+        c.shutdown()
+        calls_before = list(self.loop.calls)
+        r = c.hooks().set_settings("scheduler", False)
+        self.assertEqual(r, {"ok": False, "error": "設定を変えられませんでした: 終了中です", "warnings": []})
+        self.assertEqual(self.store.load().mode, "tray")
+        self.assertEqual(self.loop.calls, calls_before)
+        self.assertEqual(len(self.trays), 1)
+
+    def test_apply_runtime_after_shutdown_does_nothing(self):
+        c = self.ctl("scheduler")
+        c.startup(False)
+        c.shutdown()
+        calls_before = list(self.loop.calls)
+        c._apply_runtime("tray")
+        self.assertEqual(self.trays, [])
+        self.assertEqual(self.loop.calls, calls_before)
 
     def test_get_settings_and_fetch_mode(self):
         c = self.ctl("manual", autostart=True)

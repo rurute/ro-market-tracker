@@ -94,9 +94,10 @@ def render_report(data: dict) -> str:
 <script src="{CHART_JS_URL}"></script>
 </head>
 <body>
-<header id="status"></header>
-<nav id="period"></nav>
-<main id="items"></main>
+<header id="top"></header>
+<section id="status-detail"></section>
+<main id="tiles"></main>
+<section id="detail"></section>
 <script id="data" type="application/json">{payload}</script>
 <script>
 {agg}

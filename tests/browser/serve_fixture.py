@@ -43,10 +43,12 @@ class SlowGet(FixtureGet):
         return super().__call__(url)
 
 
-def seed(db_path, all_paused):
+def seed(db_path, all_paused, overdue=False):
     get = FixtureGet()
     with connect(db_path) as conn:
         for item_id, name, at in SEEDS:
+            if overdue and item_id == SEEDS[0][0]:
+                at = "2026-12-11T00:00:00"  # long ago: overdue unless the mode is manual
             add_item(conn, item_id, name, at)
             attempt_item(conn, db_path, item_id, source="job", attempt_time=at, now=lambda at=at: at,
                          wait_max=5, get=get, sleep=lambda s: None, slot_kwargs={"gap": 0})
@@ -81,12 +83,13 @@ def main():
     p.add_argument("--port", type=int, default=8799)
     p.add_argument("--all-paused", action="store_true")
     p.add_argument("--delay", type=float, default=2.0, help="seconds each fake trade fetch takes")
+    p.add_argument("--overdue", action="store_true", help="make the first item overdue")
     p.add_argument("--mode", choices=["tray", "scheduler", "manual"], help="attach fake app hooks in this mode")
     p.add_argument("--fail-switch", action="store_true", help="with --mode: every settings change fails")
     args = p.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         db_path = Path(tmp) / "market.db"
-        seed(db_path, args.all_paused)
+        seed(db_path, args.all_paused, args.overdue)
         server = make_server(db_path, args.port, get=SlowGet(args.delay), now=lambda: NOW,
                              slot_kwargs={"gap": 0},
                              hooks=fake_hooks(args.mode, args.fail_switch) if args.mode else None)

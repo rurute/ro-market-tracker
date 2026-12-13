@@ -340,7 +340,8 @@
   async function toggleSettings() {
     settings.open = !settings.open;
     settings.error = null;
-    renderTop();
+    const gear = document.getElementById("gear");
+    if (gear) gear.setAttribute("aria-expanded", String(settings.open)); // not renderTop: keep what is typed in the search box
     if (!settings.open) {
       renderSettings();
       return;
@@ -372,12 +373,15 @@
       settings.info = { ...settings.info, mode, autostart, warnings: (r.body && r.body.warnings) || [] };
       const d = await api("/api/dashboard").catch(() => null);
       if (d && d.ok) {
-        data.fetch_mode = d.body.fetch_mode;
-        data.schedule_hint = d.body.schedule_hint;
-        data.job_last_run_at = d.body.job_last_run_at;
-        data.job_stale = d.body.job_stale;
+        // The server hides overdue/alert in manual mode, so the items change too.
+        data = d.body;
+        models = data.items.filter((i) => !removedIds.has(i.item_id)).map((item) => buildModel(item, findModel(item.item_id)));
+        if (state.selected == null || !findModel(state.selected)) autoSelect();
+        renderAll();
+      } else {
+        data.fetch_mode = mode;
+        renderTop();
       }
-      renderTop();
     } else {
       // The selection stays at the previous values (settings.info was not touched).
       settings.error = (r && r.body && r.body.error) || `${T.switchFailed}`;

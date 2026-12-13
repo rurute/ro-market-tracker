@@ -37,7 +37,7 @@
 1. **URL に使えない文字を含むカード名**（`[LoVA] 真化キマカード` の角かっこ・空白・全角）→ 名前を URL エンコードして検索できる。→ Task 2 のテスト。
 2. **名前検索やカードの取得で、サイトが HTML を返す・つながらない**→ その取引は `fetch_failed` で次回やり直す。他の取引と、アイテムの取得結果・終了コードは影響を受けない。→ Task 2・Task 3 のテスト。
 3. **前の版で作った実際の DB（`data/market.db`）を開く**→ 列とテーブルが 1 回だけ追加され、2 回目以降の `connect` でもエラーにならない。カード付きの既存行は `pending`。→ Task 1 のテスト。
-4. **絞り込みが細かく、直近 7 日に線に使える取引が無いアイテム**→ 要約は「データなし」と出て、`NaN` や例外にならない。グラフは「データなし」。→ Task 4 のテスト。
+4. **絞り込みが細かく、直近 7 日に線に使える取引が無いアイテム**→ 要約の各項目は、それぞれの窓（7 日線・28 日線・普段の価格帯）で取引が無いものだけ「データなし」になり、`NaN` や例外にならない。28 日線は 8 日以上前の取引から値が出ることがある。グラフは、表示期間に点（線に使えない取引も含む）が 1 つでもあれば描き、何も無いときだけ「データなし」。→ Task 4 のテスト。
 5. **カードの相場が装備の単価より高い取引**（安い装備に高いカード、または名前の取り違え）→ `invalid` で線から外れ、点だけ残る。→ Task 2 のテスト。
 
 ---
@@ -115,6 +115,7 @@ README.md        # 変更（Task 6）
     - カードごとの結果: ID が `None` → `not_found`、相場が `None` → `no_trades`、`FetchError` → `fetch_failed`
     - 取引ごとに優先順で状態を決める。すべて取れたら `card_value = Σ 相場`（枚数分）、`adjusted_unit_price = unit_price − card_value`、0 以下なら `invalid`（`adjusted_unit_price` は NULL）
     - `ok` 以外では `card_value`・`adjusted_unit_price` を NULL にする
+    - 戻り値の辞書には、状態ごとの件数に加えて `checked`（処理した取引の数）、`searches`（名前検索 API を呼んだカードの数）、`lookups`（カードの取引履歴 API を呼んだカードの数）を入れる
 
 - [ ] **Step 1: 失敗するテストを書く** `tests/test_cards.py`（偽の `get` は URL で分岐する。検索 URL なら名前ごとの応答、取引履歴 URL ならカード ID ごとの応答）
   - `test_search_exact_match`: `search_name_tris_card.json` を返す → `search_card_id("トリスカード")` は `300585`。`"トリスカードの欠片"` の完全一致は `1001837`。`"トリス"` は `None`（完全一致なし）
@@ -125,7 +126,8 @@ README.md        # 変更（Task 6）
   - `test_fetch_failed_then_retried`: 1 回目の呼び出しでは検索が 2 回とも HTML → `fetch_failed`、`card_items` に保存しない。2 回目の呼び出しで正常 → `ok`
   - `test_invalid_when_card_exceeds_price`: 単価 100、相場 500 → `invalid`、`adjusted_unit_price` は NULL
   - `test_mixed_status_precedence`: 2 枚で `not_found` と `fetch_failed` → `fetch_failed`。`not_found` と `no_trades` → `not_found`
-  - `test_card_fetched_once_per_run`: 同じカードの取引が 3 件 → カードの取引履歴の URL は 1 回だけ呼ばれる。`card_items` にあるカードは検索 URL を呼ばない
+  - `test_card_fetched_once_per_run`: 同じカードの取引が 3 件 → カードの取引履歴の URL は 1 回だけ呼ばれ、戻り値の `lookups == 1`、`checked == 3`。`card_items` にあるカードは検索 URL を呼ばない（`searches == 0`）
+  - `test_lookup_count_two_distinct_cards`: 1 件の取引に別々のカードが 2 枚 → `lookups == 2`、`checked == 1`
   - `test_settled_rows_not_rechecked`: `ok`・`not_found` の行は、次の呼び出しで `get` を呼ばない
   - `test_sleep_before_each_request`: `sleep` が HTTP の回数と同じ回数、`2.0` で呼ばれる（リトライの 5 秒は別に数える）
 - [ ] **Step 2: 実行して失敗を確かめる** `python3 -m unittest tests.test_cards -v` → FAIL
@@ -144,13 +146,16 @@ README.md        # 変更（Task 6）
 **Interfaces:**
 - Consumes: `price_pending_cards`（2）
 - Produces:
-  - `cli._cmd_fetch`: `run_fetch` の後、`write_report` の前に `price_pending_cards(conn, now_jst(), get=get, sleep=sleep)` を呼ぶ。例外は捕まえてログに出し、取得の結果（終了コード）には影響させない。結果を 1 行 INFO で出す: `cards: checked=<件数> ok=… not_found=… no_trades=… fetch_failed=… invalid=…`
+  - `cli._cmd_fetch`: **`run_fetch` を呼ぶ前に** `started = now()` を取り（spec §2「その `fetch` の開始時刻」）、`run_fetch` の後、`write_report` の前に `price_pending_cards(conn, started, get=get, sleep=sleep)` を呼ぶ。例外は捕まえてログに出し、取得の結果（終了コード）には影響させない。結果を 1 行 INFO で出す: `cards: checked=<件数> searches=… lookups=… ok=… not_found=… no_trades=… fetch_failed=… invalid=…`
+  - `cli.main` にテスト用の引数 `_now: Callable[[], str] | None = None` を足す（既定は `now_jst`）。`_get`・`_sleep` と同じ扱い
   - `build_report_data` の取引の形を変える: `[log_date, unit_price, item_count, refining_level, has_card, has_enchant, grade_level, adjusted_unit_price_or_null, card_status]`。`aggregate.js` と `report.js` はこの添字を使う（Task 4・5）。他のキーは変えない
 
 - [ ] **Step 1: 失敗するテストを書く**
   - `test_fetch.py`
     - `test_cli_fetch_prices_cards`: `FixtureGet` を拡張し、検索 URL には `search_name_tris_card.json`、それ以外の名前には `"none"`、カードの取引履歴 URL には固定の 1 件を返す。`470469` を取得すると、`トリスカード` の付いた行が `ok`、`[LoVA] 真化キマカード` の付いた行が `not_found` になり、終了コードは 0
     - `test_cli_card_lookup_failure_does_not_change_exit`: 検索が常に HTML → カード付きの行は `fetch_failed`、終了コードは 0
+    - `test_cli_card_price_uses_fetch_start_time`: `_now` が 1 回目に `2026-12-13T12:00:00`、2 回目以降に `2026-12-21T12:00:00` を返す。カードの取引は `2026-12-07T00:00:00` の 100 と `2026-11-01T00:00:00` の 1000 の 2 件 → 開始時刻から 7 日以内の 100 が使われ、`card_value == 100`（遅い時刻を使うと全件の中央値 550 になる）
+    - `test_cli_logs_card_counts`: ログに `cards: checked=` と `lookups=` を含む行がある
   - `test_report.py`
     - `test_build_data_from_fixtures` の最後の取引の期待値を、新しい形 `["2026-12-13T10:55:39", 630000.0, 20, 0, 0, 0, 0, None, "none"]` に変える
     - `test_trade_tuple_has_adjusted_price`: `adjusted_unit_price = 800.0`・`card_status = 'ok'` にした行が、添字 7 と 8 に出る
@@ -190,9 +195,11 @@ README.md        # 変更（Task 6）
   - `rollingMedian`: 3 日窓で 12/01〜12/03 に `[10]`、`[20, 40]`、`[30]` → 12/03 の値は 25（偶数件は平均）。最初の取引が 12/01 なら 12/02 の 3 日線は `null`。窓に 4 件 → `faint: true`、5 件 → `false`
   - `trendChange`: `(102.1, 100)` → `↑`、`(102, 100)` → `→`、`(97.9, 100)` → `↓`、`(null, 100)` → `null`
   - `bandPosition`: `prices = [1,2,3,4,5]`（Q1 2、中央値 3、Q3 4）で、`1.9` → `below`、`2` → `lower`、`3` → `upper`、`4` → `upper`、`4.1` → `above`。`prices = [5,5,5]` で `5` → `upper`
-  - `axisRange`: `[100]` → `{min: 90, max: 110}`。`[0, 0]` → `{min: 0, max: 1}`。`1..100` の 100 個 → `min` は `P2 − 余白`、`max` は `P98 + 余白`（`quantile` で求めた値と比べる）。下限は 0 未満にならない
+  - `axisRange`: `[100]` → `{min: 90, max: 110}`。`[0, 0]` → `{min: 0, max: 1}`。`1..100` の 100 個 → P2 = 2.98、P98 = 98.02、余白 9.504 なので `{min: 0, max: 107.524}`（下限は 0 で止まる。浮動小数の比較は 1e-9 の誤差を許す）
   - `topCombos`: (+7, なし, 0) が 3 件、(+0, なし, 0) が 2 件、カードありで `pending` の (+9, なし, 0) が 5 件 → 先頭は +7（`pending` は数えない）、2 行
-  - `summarize`: 直近 7 日に線に使える取引が無い → `latest` 以外が `null`、例外を出さない。10 日分の取引で `line7.change` が `trendChange` と一致する
+  - `summarize`（基準日 `2026-12-20T12:00:00`）
+    - 12/01〜12/20 に 1 日 1 件。12/13 以前は 100、12/14 以降は 110 → `line7 = {value: 110, before: 100, change: {pct: 10, arrow: "↑"}}`、`short = {pct: 0}`、`band = {q1: 110, median: 110, q3: 110, position: "upper"}`、`latest.price == 110`、`line28.value == null`（最初の取引から 28 日たっていない）
+    - 11/01〜11/30 に 1 日 1 件で価格 100、12 月は取引なし → `band == null`、`line7.value == null`、`line28.value == 100`（12/20 の 28 日窓 11/23〜12/20 に 11/23〜11/30 の 8 件）、`latest.price == 100`。例外を出さない
 - [ ] **Step 2: 実行して失敗を確かめる** `node --test tests/js/aggregate.test.mjs` → FAIL
 - [ ] **Step 3: 実装する**
 - [ ] **Step 4: 実行して通ることを確かめる** 同じコマンド → 全件 OK

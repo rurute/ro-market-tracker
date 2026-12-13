@@ -3,8 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-import yaml
-
 
 @dataclass(frozen=True)
 class ItemConfig:
@@ -17,6 +15,8 @@ class ConfigError(Exception):
 
 
 def load_config(path: Path) -> list[ItemConfig]:
+    import yaml  # lazy: the frozen app does not bundle PyYAML
+
     path = Path(path)
     try:
         text = path.read_text(encoding="utf-8")

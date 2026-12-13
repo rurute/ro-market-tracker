@@ -13,27 +13,10 @@ from rotracker.config import ConfigError
 from rotracker.db import connect
 from rotracker.fetch import now_jst, run_job
 from rotracker.items import import_config_if_empty
+from rotracker.logsetup import setup_logging
 from rotracker.server import make_server
 
 log = logging.getLogger("rotracker")
-
-
-def setup_logging(log_dir: Path, today: str) -> None:
-    log_dir = Path(log_dir)
-    log_dir.mkdir(parents=True, exist_ok=True)
-    root = logging.getLogger("rotracker")
-    for h in list(root.handlers):
-        root.removeHandler(h)
-        h.close()
-    root.setLevel(logging.INFO)
-    root.propagate = False
-    fmt = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
-    fh = logging.FileHandler(log_dir / f"{today}.log", encoding="utf-8")
-    fh.setFormatter(fmt)
-    root.addHandler(fh)
-    sh = logging.StreamHandler(sys.stderr)
-    sh.setFormatter(fmt)
-    root.addHandler(sh)
 
 
 def _today() -> str:
@@ -114,6 +97,6 @@ def _cmd_serve(args, get, sleep, now, slot_kwargs) -> int:
 def main(argv: list[str] | None = None, *, _get=None, _sleep=None, _now=None, _slot_kwargs=None) -> int:
     """Entry point. `_get` / `_sleep` / `_now` are test hooks replacing HTTP, waiting and the clock."""
     args = _parser().parse_args(argv)
-    setup_logging(args.log_dir, _today())
+    setup_logging(args.log_dir, _today)
     cmd = _cmd_serve if args.command == "serve" else _cmd_fetch
     return cmd(args, _get or http_get, _sleep or time.sleep, _now or now_jst, _slot_kwargs)

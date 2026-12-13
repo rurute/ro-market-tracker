@@ -77,6 +77,16 @@ class AttemptTest(unittest.TestCase):
         self.assertEqual(self.slot_row()[0], "other-holder")
         self.assertEqual(get_item(self.conn, ITEM)["last_attempt_at"], "2026-12-13T11:00:00")
 
+    def test_job_skips_item_removed_after_listing(self):
+        remove_item(self.conn, ITEM, "2026-12-13T11:00:00")
+        out = self.attempt(source="job", attempt_time="2026-12-13T12:00:00")
+        self.assertEqual((out.fetched, out.run, out.note), (False, None, "inactive"))
+        self.assertEqual(self.get.calls, [])
+        self.assertEqual(self.runs(), [])
+        self.assertEqual(get_item(self.conn, ITEM)["status"], "removed")
+        self.assertIsNone(get_item(self.conn, ITEM)["last_attempt_at"])
+        self.assertIsNone(self.slot_row()[0])  # slot released
+
     def test_job_uses_given_attempt_time(self):
         out = self.attempt(source="job", attempt_time="2026-12-13T12:00:00", now="2026-12-13T12:07:00")
         self.assertTrue(out.fetched)

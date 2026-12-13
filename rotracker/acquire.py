@@ -44,16 +44,18 @@ def _rate(inserted: int, since: str | None, at: str) -> float | None:
 
 
 def _claim(conn: sqlite3.Connection, item_id: int, holder: str, until: float, at: str,
-           clock: Callable[[], float]) -> str | None:
+           clock: Callable[[], float], source: str) -> str | None:
     """Re-read the item under a write lock and mark it as ours; return a note if we must not fetch."""
     conn.execute("BEGIN IMMEDIATE")
     try:
         row = conn.execute(
-            "SELECT last_attempt_at, fetching_holder, fetching_until FROM items WHERE item_id = ?",
+            "SELECT status, last_attempt_at, fetching_holder, fetching_until FROM items WHERE item_id = ?",
             (item_id,)).fetchone()
         if row is None:
             raise ItemNotFound(item_id)
-        if row["fetching_holder"] is not None and (row["fetching_until"] or 0) > clock():
+        if source == "job" and row["status"] != "active":
+            note = "inactive"  # removed or paused after due_items listed it
+        elif row["fetching_holder"] is not None and (row["fetching_until"] or 0) > clock():
             note = "busy"
         elif not guard_allows(row["last_attempt_at"], at):
             note = "recent"
@@ -131,7 +133,7 @@ def attempt_item(
     sent = False
     try:
         at = attempt_time if attempt_time is not None else now()
-        note = _claim(conn, item_id, holder, slot.expires_at(), at, clock)
+        note = _claim(conn, item_id, holder, slot.expires_at(), at, clock, source)
         if note is not None:
             return AttemptOutcome(False, None, note)
         sent = True

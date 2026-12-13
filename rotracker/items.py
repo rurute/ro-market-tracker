@@ -26,7 +26,12 @@ def import_config_if_empty(conn: sqlite3.Connection, config_path: Path, now: str
     if not Path(config_path).exists():
         return 0
     configs = load_config(config_path)  # ConfigError propagates
-    with conn:
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        # Re-check under the write lock: another process may have imported meanwhile.
+        if conn.execute("SELECT 1 FROM items LIMIT 1").fetchone() is not None:
+            conn.rollback()
+            return 0
         for i, cfg in enumerate(configs):
             last = conn.execute(
                 "SELECT run_started_at, status FROM fetch_runs WHERE item_id = ? "
@@ -43,16 +48,24 @@ def import_config_if_empty(conn: sqlite3.Connection, config_path: Path, now: str
                  (1 if last["status"] == "ok" else 0) if last else None,
                  ok["run_started_at"] if ok else None,
                  now))
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
     return len(configs)
 
 
 def add_item(conn: sqlite3.Connection, item_id: int, name: str | None, now: str) -> str:
-    row = get_item(conn, item_id)
-    with conn:
+    # The existence check and the insert share one write transaction, so two
+    # simultaneous first adds of the same item cannot both try to insert.
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        row = get_item(conn, item_id)
         if row is None:
             conn.execute(
                 "INSERT INTO items (item_id, name, status, added_at, last_viewed_at) "
                 "VALUES (?, ?, 'active', ?, ?)", (item_id, name, now, now))
+            conn.commit()
             return "new"
         prev = row["status"]
         if prev == "removed":
@@ -66,7 +79,11 @@ def add_item(conn: sqlite3.Connection, item_id: int, name: str | None, now: str)
         conn.execute("UPDATE items SET last_viewed_at=? WHERE item_id=?", (now, item_id))
         if name is not None:
             conn.execute("UPDATE items SET name=? WHERE item_id=?", (name, item_id))
-    return prev
+        conn.commit()
+        return prev
+    except BaseException:
+        conn.rollback()
+        raise
 
 
 def open_item(conn: sqlite3.Connection, item_id: int, now: str) -> str:

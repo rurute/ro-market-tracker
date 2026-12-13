@@ -307,7 +307,7 @@
     const msg = data.job_stale ? `● ${T.jobStale}`
       : level === "err" ? "● 取得に失敗しているアイテムがあります"
       : level === "warn" ? "● 直近 7 日に問題が記録されたアイテムがあります"
-      : data.job_last_run_at && models.length ? "● 全アイテム取得 OK"
+      : data.job_last_run_at && firstActive() ? "● 全アイテム取得 OK"
       : null;
     const parts = [el("h1", {}, "RO 相場トラッカー"), seg, searchBox,
       msg ? el("span", { class: `state ${level}` }, msg) : null,

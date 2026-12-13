@@ -1,4 +1,5 @@
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -136,3 +137,59 @@ class ItemsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConcurrentFirstInsertTest(unittest.TestCase):
+    def test_simultaneous_adds_of_a_new_item_do_not_raise(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "t.db"
+            connect(path).close()
+            n = 6
+            barrier = threading.Barrier(n)
+            results, errors = [], []
+
+            def worker():
+                conn = connect(path)
+                try:
+                    barrier.wait()
+                    results.append(add_item(conn, 777, None, NOW))
+                except Exception as e:  # noqa: BLE001 - the test reports any failure
+                    errors.append(e)
+                finally:
+                    conn.close()
+
+            threads = [threading.Thread(target=worker) for _ in range(n)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(errors, [])
+            self.assertEqual(sorted(results), ["active"] * (n - 1) + ["new"])
+
+    def test_simultaneous_imports_insert_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "t.db"
+            connect(path).close()
+            cfg = Path(d) / "config.yaml"
+            cfg.write_text("items:\n  - id: 1\n    memo: a\n  - id: 2\n    memo: b\n", encoding="utf-8")
+            n = 4
+            barrier = threading.Barrier(n)
+            counts, errors = [], []
+
+            def worker():
+                conn = connect(path)
+                try:
+                    barrier.wait()
+                    counts.append(import_config_if_empty(conn, cfg, NOW))
+                except Exception as e:  # noqa: BLE001
+                    errors.append(e)
+                finally:
+                    conn.close()
+
+            threads = [threading.Thread(target=worker) for _ in range(n)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(errors, [])
+            self.assertEqual(sorted(counts), [0] * (n - 1) + [2])

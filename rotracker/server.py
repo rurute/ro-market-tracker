@@ -70,6 +70,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -187,7 +189,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             raise _HTTPError(400, "body must be a JSON object")
         item_id = body.get("item_id")
-        if type(item_id) is not int or item_id <= 0:
+        if type(item_id) is not int or not 0 < item_id < 2**63:
             raise _HTTPError(400, "item_id must be a positive integer")
         name = body.get("name")
         if "name" in body and not isinstance(name, str):

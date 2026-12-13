@@ -1,5 +1,5 @@
 # Starts the dashboard server in WSL (if it is not running yet) and opens it in the browser.
-# Usage (from WSL): powershell.exe -ExecutionPolicy Bypass -File scripts/open-dashboard.ps1
+# Usage (from WSL, in the repo root): powershell.exe -ExecutionPolicy Bypass -File scripts/open-dashboard.ps1
 param(
     [string]$Distro = "Ubuntu",
     [string]$RepoPath = "/home/rurute/workspaces/ro-market-tracker",

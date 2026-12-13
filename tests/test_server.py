@@ -106,6 +106,10 @@ class ServerTest(unittest.TestCase):
                        "/assets/report.js", "/assets/report.css"):
             self.assertIn(needle, html)
         self.assertNotIn('id="data"', html)
+        for path in ("/", "/assets/report.js", "/api/dashboard", "/nope"):
+            r, _ = self.request("GET", path)
+            self.assertEqual(r.getheader("X-Frame-Options"), "DENY", path)
+            self.assertEqual(r.getheader("Content-Security-Policy"), "frame-ancestors 'none'", path)
         r, body = self.request("GET", "/assets/report.js")
         self.assertEqual((r.status, r.getheader("Content-Type")),
                          (200, "application/javascript; charset=utf-8"))
@@ -146,6 +150,7 @@ class ServerTest(unittest.TestCase):
                      {"item_id": -3}, {"item_id": ITEM, "name": 5}, [ITEM]):
             with self.subTest(body=body):
                 self.assertEqual(self.post("/api/items", body)[0], 400)
+        self.assertEqual(self.post("/api/items", {"item_id": 2**63})[0], 400)
         self.assertEqual(self.post("/api/items", raw=b"{not json")[0], 400)
         self.assertEqual(self.post("/api/items", raw=b"\xff\xfe")[0], 400)
         r, _ = self.request("POST", "/api/items", raw=b"x" * 5000, headers=TRACKER)

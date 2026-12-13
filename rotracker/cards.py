@@ -12,6 +12,7 @@ from urllib.parse import quote
 from rotracker.api import FetchError, fetch_json_list, fetch_trades, http_get
 from rotracker.db import CARD_STATUS_RETRY
 from rotracker.normalize import BadTradeRow, is_card_name, normalize_trade
+from rotracker.slot import SlotBusy
 
 log = logging.getLogger("rotracker.cards")
 
@@ -78,6 +79,7 @@ def price_pending_cards(
     ).fetchall()
     counts = {s: 0 for s in STATUSES} | {"checked": len(rows), "searches": 0, "lookups": 0}
     known: dict[str, float | str] = {}  # card name -> market price, or a failure status
+    busy = False  # once the request slot was busy, send no more requests in this run
 
     def request(fn, *args):
         if gate is not None:
@@ -86,9 +88,12 @@ def price_pending_cards(
         return fn(*args)
 
     def card_result(name: str) -> float | str:
+        nonlocal busy
         if name in known:
             return known[name]
         try:
+            if busy:
+                raise SlotBusy("skipped: request slot was busy earlier in this run")
             cached = conn.execute("SELECT 1 FROM card_items WHERE name = ?", (name,)).fetchone()
             if cached is None:
                 counts["searches"] += 1
@@ -102,6 +107,7 @@ def price_pending_cards(
                 price = request(card_market_price, card_id, now, get, sleep)
                 result = "no_trades" if price is None else price
         except FetchError as e:
+            busy = busy or isinstance(e, SlotBusy)
             log.warning("card %r lookup failed: %s", name, e)
             result = "fetch_failed"
         known[name] = result

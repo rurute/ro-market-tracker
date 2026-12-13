@@ -226,6 +226,35 @@ class FetchTest(unittest.TestCase):
         statuses = {r[0] for r in self.conn.execute("SELECT card_status FROM trades WHERE has_card = 1")}
         self.assertEqual(statuses, {"fetch_failed"})
 
+    def test_busy_slot_stops_pricing_further_cards(self):
+        from unittest import mock
+
+        self.run_items([470469], FixtureGet(), job_wait=0.05)
+        self.conn.execute("UPDATE trades SET card_status = 'pending'")
+        self.conn.execute("DELETE FROM card_items")
+        self.conn.execute("DELETE FROM job_runs")
+        self.conn.commit()
+        n_cards = self.conn.execute(
+            "SELECT COUNT(DISTINCT card1) FROM trades WHERE has_card = 1").fetchone()[0]
+        self.assertGreaterEqual(n_cards, 1)
+        holder = RequestSlot(self.db_path, "other", **SLOT)
+        self.assertTrue(holder.acquire(1))
+        real_acquire = RequestSlot.acquire
+        tries = []
+
+        def spy(slot, wait_max):
+            tries.append(wait_max)
+            return real_acquire(slot, wait_max)
+
+        try:
+            with mock.patch.object(RequestSlot, "acquire", spy):
+                get = FixtureGet()
+                self.run_items([], get, job_wait=0.05)
+        finally:
+            holder.release(sent=False)
+        self.assertEqual(len(tries), 1)  # one busy answer, then no more tries
+        self.assertEqual(get.calls, [])
+
     def card_rows(self):
         c = connect(self.tmp / "cli.db")
         try:

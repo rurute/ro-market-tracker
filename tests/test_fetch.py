@@ -62,9 +62,9 @@ class FetchTest(unittest.TestCase):
 
     def test_gap_uses_raw_oldest_even_if_row_bad(self):
         rows = fixture_rows(25865)
-        self.assertEqual(rows[-1]["log_date"], "2026-11-29 01:13:43.000")
+        self.assertEqual(rows[-1]["log_date"], "2026-11-28 22:17:31.000")
         rows[-1] = dict(rows[-1], price="abc")
-        seed_trade(self.conn, 25865, "2026-11-29 01:13:43.000")
+        seed_trade(self.conn, 25865, "2026-11-28 22:17:31.000")
         runs = self.run_items(ITEMS[:1], FixtureGet({25865: rows}))
         self.assertEqual(runs[0].gap, "ambiguous_boundary")
         self.assertEqual(runs[0].skipped, 1)

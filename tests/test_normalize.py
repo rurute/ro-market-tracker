@@ -37,10 +37,10 @@ class NormalizeTest(unittest.TestCase):
         trades = [normalize_trade(r, 25865) for r in rows]
         self.assertEqual(len(trades), 1000)
         t = trades[0]
-        self.assertEqual(t.log_date, "2026-12-13T10:55:39")
-        self.assertEqual(t.price_total, 12600000)
-        self.assertEqual(t.item_count, 20)
-        self.assertEqual(t.unit_price, 630000.0)
+        self.assertEqual(t.log_date, "2026-12-13T10:48:17")
+        self.assertEqual(t.price_total, 6180000)
+        self.assertEqual(t.item_count, 12)
+        self.assertEqual(t.unit_price, 515000.0)
         self.assertEqual(t.world, "Noatun")
         self.assertEqual(t.item_id, 25865)
 

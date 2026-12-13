@@ -45,7 +45,7 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(len(gem["trades"]), 1000)
         dates = [t[0] for t in gem["trades"]]
         self.assertEqual(dates, sorted(dates))
-        self.assertEqual(gem["trades"][-1], ["2026-12-13T10:55:39", 630000.0, 20, 0, 0, 0, 0, None, "none"])
+        self.assertEqual(gem["trades"][-1], ["2026-12-13T10:48:17", 515000.0, 12, 0, 0, 0, 0, None, "none"])
         self.assertEqual(gem["last_status"], "ok")
         self.assertEqual(gem["last_success_at"], "2026-12-13T11:00:00")
         self.assertEqual([p["kind"] for p in gem["problems"]], ["possible_gap"])

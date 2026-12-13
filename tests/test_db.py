@@ -41,7 +41,7 @@ class DbTest(unittest.TestCase):
 
     def test_latest_log_date(self):
         insert_trades(self.conn, keyed_fixture("item_25865.json", 25865), "2026-12-13T12:00:00")
-        self.assertEqual(latest_log_date(self.conn, 25865), "2026-12-13T10:55:39")
+        self.assertEqual(latest_log_date(self.conn, 25865), "2026-12-13T10:48:17")
         self.assertIsNone(latest_log_date(self.conn, 470469))
 
     def test_check_gap_four_cases(self):
@@ -178,7 +178,7 @@ class CardColumnsTest(unittest.TestCase):
         q = lambda sql: conn.execute(sql).fetchone()[0]
         self.assertEqual(q("SELECT COUNT(*) FROM trades WHERE has_card = 1"), 2)
         self.assertEqual(q("SELECT COUNT(*) FROM trades WHERE has_card = 1 AND card_status = 'pending'"), 2)
-        self.assertEqual(q("SELECT COUNT(*) FROM trades WHERE has_enchant = 1"), 46)
+        self.assertEqual(q("SELECT COUNT(*) FROM trades WHERE has_enchant = 1"), 63)
         self.assertEqual(q("SELECT COUNT(*) FROM trades WHERE has_card = 0 AND card_status = 'none'"),
                          q("SELECT COUNT(*) FROM trades") - 2)
         self.assertIsNotNone(conn.execute("SELECT * FROM card_items").fetchall())

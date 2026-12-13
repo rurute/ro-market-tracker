@@ -50,6 +50,11 @@ class MakeZipTest(unittest.TestCase):
         self.assertTrue(zipfile.is_zipfile(out))
         self.assertEqual([p.name for p in self.root.glob("*.tmp")], [])
 
+    def test_zip_inside_the_folder_is_refused(self):
+        with self.assertRaises(SystemExit):
+            make_zip.make_zip(self.app, self.app / "out.zip")
+        self.assertFalse((self.app / "out.zip.tmp").exists())
+
     def test_missing_folder_exits(self):
         with self.assertRaises(SystemExit):
             make_zip.make_zip(self.root / "nope", self.root / "out.zip")

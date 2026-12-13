@@ -5,6 +5,7 @@ from contextlib import redirect_stderr
 from pathlib import Path
 
 from rotracker.config import ConfigError, ItemConfig, load_config
+from tests.helpers import close_rotracker_logging
 
 
 class ConfigTest(unittest.TestCase):
@@ -13,6 +14,7 @@ class ConfigTest(unittest.TestCase):
         self.tmp = Path(self._tmp.name)
 
     def tearDown(self):
+        close_rotracker_logging()
         self._tmp.cleanup()
 
     def write(self, text: str) -> Path:

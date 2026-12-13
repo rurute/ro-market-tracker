@@ -1,5 +1,6 @@
 """Shared test fakes: fixture HTTP getter and trade seeding."""
 import json
+import logging
 import urllib.parse
 from pathlib import Path
 
@@ -49,3 +50,11 @@ class FixtureGet:
 def seed_trade(conn, item_id, log_date):
     raw = dict(fixture_rows(item_id)[0], log_date=log_date)
     insert_trades(conn, assign_trade_keys([normalize_trade(raw, item_id)]), "2026-11-01T00:00:00")
+
+
+def close_rotracker_logging():
+    """Remove and close the handlers setup_logging attached (Windows cannot delete an open log file)."""
+    log = logging.getLogger("rotracker")
+    for h in list(log.handlers):
+        log.removeHandler(h)
+        h.close()

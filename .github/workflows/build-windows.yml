@@ -32,7 +32,8 @@ jobs:
 
       - name: Tests (on Windows)
         run: |
-          python -m pip install --disable-pip-version-check PyYAML==6.0.3
+          # tzdata: zoneinfo has no system time zone data on Windows (same pin as requirements-windows.txt)
+          python -m pip install --disable-pip-version-check PyYAML==6.0.3 tzdata==2026.6
           if ($LASTEXITCODE -ne 0) { exit 1 }
           python -m unittest discover -s tests
           if ($LASTEXITCODE -ne 0) { exit 1 }
@@ -42,8 +43,8 @@ jobs:
         run: |
           $version = (python -c "import rotracker; print(rotracker.__version__)").Trim()
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          if ("v$version" -ne "${{ github.ref_name }}") {
-            Write-Error "tag ${{ github.ref_name }} does not match rotracker.__version__ $version"
+          if ("v$version" -cne $env:GITHUB_REF_NAME) {
+            Write-Error "tag $env:GITHUB_REF_NAME does not match rotracker.__version__ $version"
             exit 1
           }
 
@@ -62,7 +63,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         # notes come from a UTF-8 file: Windows PowerShell 5.1 would mangle Japanese in arguments
+        # a re-run of the same tag replaces the zip instead of failing on "release exists"
         run: |
-          $zip = Get-ChildItem dist\ROMarketTracker-*.zip | Select-Object -First 1
-          gh release create "${{ github.ref_name }}" $zip.FullName --title "${{ github.ref_name }}" --notes-file packaging\release-notes.md
+          $ErrorActionPreference = 'Continue'   # gh's stderr must not become a terminating error
+          $tag = $env:GITHUB_REF_NAME
+          $zip = (Get-ChildItem dist\ROMarketTracker-*.zip | Select-Object -First 1).FullName
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $zip --clobber
+          } else {
+            gh release create $tag $zip --title $tag --notes-file packaging\release-notes.md
+          }
           if ($LASTEXITCODE -ne 0) { exit 1 }

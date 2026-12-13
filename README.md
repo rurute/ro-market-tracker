@@ -33,6 +33,7 @@
 
 `ROMarketTracker-<版>.zip` は GitHub Actions（`.github/workflows/build-windows.yml`）が Windows の上で作る。手元の Windows に Python は要らない。PyInstaller は WSL から Windows 用の .exe を作れないため。
 
+- 「Run workflow」のボタンは、ワークフローのファイルが既定のブランチ（`main`）に入ってから出る。それまではタグを push して動かす。
 - **試しに作る**: GitHub の Actions タブ → `build-windows` → 「Run workflow」。終わったら、その実行の「Artifacts」から `ROMarketTracker-zip` をダウンロードする（zip がもう 1 段 zip に包まれている）。
 - **リリースする**: `rotracker/__init__.py` の `__version__` を上げて commit し、同じ版のタグを push する（例 `git tag v0.1.0 && git push origin v0.1.0`）。タグと `__version__` が違えば止まる。通れば、そのタグの GitHub Release に zip が付く。
 

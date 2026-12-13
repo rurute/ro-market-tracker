@@ -11,7 +11,7 @@ from rotracker.db import connect
 from rotracker.fetch import run_job
 from rotracker.items import add_item
 from rotracker.slot import RequestSlot
-from tests.helpers import FixtureGet, fixture_rows, seed_trade
+from tests.helpers import FixtureGet, close_rotracker_logging, fixture_rows, seed_trade
 
 ITEMS = [25865, 470469]
 T0 = "2026-12-13T12:00:00"
@@ -28,6 +28,7 @@ class FetchTest(unittest.TestCase):
 
     def tearDown(self):
         self.conn.close()
+        close_rotracker_logging()
         self._tmp.cleanup()
 
     def run_items(self, items, get, run_start=T0, **kw):

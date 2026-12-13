@@ -1,4 +1,5 @@
 import json
+from contextlib import closing
 import sqlite3
 import tempfile
 import unittest
@@ -238,7 +239,8 @@ class MigrationAtomicTest(CardColumnsTest):
         import rotracker.db as db
 
         self._make_old_db()
-        old_cols = [tuple(r) for r in sqlite3.connect(self.path).execute("PRAGMA table_info(trades)")]
+        with closing(sqlite3.connect(self.path)) as c:
+            old_cols = [tuple(r) for r in c.execute("PRAGMA table_info(trades)")]
         conn = connect(self.path)  # the other process migrates first ...
         conn.execute("UPDATE trades SET card_status = 'ok' WHERE trade_key = 'a:0'")
         conn.commit()

@@ -1,0 +1,2 @@
+# Windows PowerShell 5.1 needs these as written (UTF-8 BOM, CRLF): never convert line endings.
+*.ps1 -text

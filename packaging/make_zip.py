@@ -17,15 +17,18 @@ def make_zip(app_dir: Path, zip_path: Path) -> int:
     zip_path = Path(zip_path)
     if not app_dir.is_dir():
         raise SystemExit(f"not a folder: {app_dir}")
+    if zip_path.resolve().is_relative_to(app_dir.resolve()):
+        raise SystemExit(f"the zip must be outside the folder: {zip_path}")
+    files = sorted(p for p in app_dir.rglob("*") if p.is_file())
     tmp = zip_path.with_name(zip_path.name + ".tmp")
-    count = 0
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-        for path in sorted(app_dir.rglob("*")):
-            if path.is_file():
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+            for path in files:
                 zf.write(path, (Path(app_dir.name) / path.relative_to(app_dir)).as_posix())
-                count += 1
-    tmp.replace(zip_path)
-    return count
+        tmp.replace(zip_path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return len(files)
 
 
 def main(argv: list) -> int:

@@ -315,3 +315,4 @@ Codex（`codex exec`、read-only、ephemeral）による独立レビュー。要
 - S・H: なし。
 - 残る限界: レビュアは PowerShell・タスクスケジューラ・ブラウザの表示・実際の API を確かめていない。
 - APPROVE は、文書が要求源と整合しているというレビュアの判定である。実装済み・テスト成功・HUMAN の承認のどれでもない。
+- HUMAN の工程承認: 「計画OK、Nativeで進めてください」（2026-12-13、承認時の HEAD b2af70c）

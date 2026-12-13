@@ -86,6 +86,8 @@
 
   // ---- per-item model -------------------------------------------------------
   let models = [];
+  // Items removed on this page: a late /open or add reply for them must not bring the tile back.
+  const removedIds = new Set();
 
   function buildModel(item, previous) {
     const distinct = (idx) => [...new Set(item.trades.map((t) => t[idx]))].sort((a, b) => a - b);
@@ -222,6 +224,7 @@
       m = buildModel({ item_id: id, name, trades: [], last_success_at: null, last_status: null, problems: [], status: "active", paused_at: null, overdue: false, alert: false });
       models.push(m);
     }
+    removedIds.delete(id); // adding again is the way back
     m.pending = true;
     m.note = null;
     select(id);
@@ -236,6 +239,12 @@
 
   // Response of /open or POST /api/items: {item, note}, or 409 when the item was removed.
   function applyItemResponse(id, r) {
+    if (removedIds.has(id)) {
+      renderAll();
+      return;
+    }
+    // Removed elsewhere while the request ran: never a tile, same as a 409.
+    if (r && r.ok && r.body.item.status === "removed") r = { ok: false, status: 409, body: null };
     const idx = models.findIndex((x) => x.item.item_id === id);
     if (r && r.ok) {
       const m = buildModel(r.body.item, idx >= 0 ? models[idx] : null);
@@ -268,6 +277,7 @@
       window.alert(`追跡をやめられませんでした（${(r && r.body && r.body.error) || "サーバーに接続できませんでした"}）`);
       return;
     }
+    removedIds.add(id);
     const idx = models.findIndex((x) => x.item.item_id === id);
     if (idx >= 0) models.splice(idx, 1);
     if (state.selected === id) {
@@ -373,7 +383,7 @@
     closeMenus();
     if (open) return;
     const stop = el("button", { type: "button", onclick: (e) => { e.stopPropagation(); stopTracking(id); } }, "追跡をやめる");
-    tile.append(el("div", { class: "menupop", role: "menu" }, stop));
+    tile.append(el("div", { class: "menupop", role: "menu", onclick: (e) => e.stopPropagation() }, stop));
     stop.focus();
   }
 

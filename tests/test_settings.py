@@ -55,6 +55,18 @@ class SettingsStoreTest(unittest.TestCase):
         self.assertEqual(s, Settings())
         self.assertTrue((self.dir / "settings.json.bad").exists())
 
+    def test_non_utf8_file_moved_to_bad(self):
+        self.path.write_bytes(b"\xff\xfe\x00")
+        with self.assertLogs("rotracker.settings", level="WARNING"):
+            s = self.store.load()
+        self.assertEqual(s, Settings())
+        self.assertTrue((self.dir / "settings.json.bad").exists())
+
+    def test_utf8_bom_accepted(self):
+        self.path.write_bytes(b'\xef\xbb\xbf{"mode": "manual"}')
+        self.assertEqual(self.store.load().mode, "manual")
+        self.assertFalse((self.dir / "settings.json.bad").exists())
+
     def test_missing_key_keeps_others(self):
         self.path.write_text('{"mode": "manual"}', encoding="utf-8")
         s = self.store.load()

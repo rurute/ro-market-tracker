@@ -50,15 +50,14 @@ class SettingsStore:
     def load(self) -> Settings:
         with self._lock:
             try:
-                text = self.path.read_text(encoding="utf-8")
+                text = self.path.read_text(encoding="utf-8-sig")
+                return _parse(json.loads(text))
             except FileNotFoundError:
                 return Settings()
             except OSError as e:
                 log.warning("cannot read %s: %s", self.path, e)
                 return Settings()
-            try:
-                return _parse(json.loads(text))
-            except ValueError as e:  # includes JSONDecodeError
+            except ValueError as e:  # includes JSONDecodeError, UnicodeDecodeError
                 bad = self.path.with_name(self.path.name + ".bad")
                 log.warning("invalid %s (%s); moving to %s", self.path, e, bad)
                 try:

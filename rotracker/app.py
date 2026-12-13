@@ -110,21 +110,59 @@ def _in_thread(name: str, func) -> None:
     threading.Thread(target=target, name=name, daemon=True).start()
 
 
+class _WindowState:
+    """Window state tracked from pywebview's minimized / maximized / restored events.
+
+    WindowState is never read from a worker thread; these events are the only source.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._state = "normal"  # "normal" | "min" | "max"
+        self._before_min = "normal"
+
+    def on_minimized(self) -> None:
+        with self._lock:
+            if self._state != "min":
+                self._before_min = self._state
+            self._state = "min"
+
+    def on_maximized(self) -> None:
+        with self._lock:
+            self._state = "max"
+
+    def on_restored(self) -> None:
+        with self._lock:
+            self._state = "normal"
+
+    def get(self) -> tuple[str, str]:
+        """(state, state before the last minimize)."""
+        with self._lock:
+            return self._state, self._before_min
+
+
 class _WindowPort:
     """appcore.WindowPort over a pywebview Window.
 
-    show / hide run on short-lived threads: hide() is called from the closing handler, during which
+    All three run on short-lived threads: hide() is called from the closing handler, during which
     the WinForms GUI thread waits for the handler, so a direct call would deadlock; show() may be
-    called from an HTTP request (/api/app/show), which should answer at once.
+    called from an HTTP request (/api/app/show), which should answer at once; destroy() is called
+    from the tray menu, whose thread must not wait up to 20 s for pywebview.
     """
 
-    def __init__(self, window):
+    def __init__(self, window, state: _WindowState):
         self._w = window
+        self._state = state
 
     def show(self) -> None:
         def _show():
             self._w.show()
-            self._w.restore()
+            state, before_min = self._state.get()
+            if state == "min":  # only un-minimize; never reset a maximized window
+                if before_min == "max":
+                    self._w.maximize()
+                else:
+                    self._w.restore()
 
         _in_thread("window-show", _show)
 
@@ -132,10 +170,7 @@ class _WindowPort:
         _in_thread("window-hide", self._w.hide)
 
     def destroy(self) -> None:
-        try:
-            self._w.destroy()
-        except Exception:
-            log.exception("window destroy failed")
+        _in_thread("window-destroy", self._w.destroy)
 
 
 class _TrayPort:
@@ -210,9 +245,13 @@ def run(minimized: bool, paths: AppPaths) -> int:
             TITLE, f"http://127.0.0.1:{port}/", width=width, height=height, hidden=not show,
         )
         size = [width, height]
+        state = _WindowState()
 
         def on_resized(width, height):
-            # pywebview (WinForms) calls this with the form's Width and Height.
+            # pywebview (WinForms) calls this with the form's Width and Height. Remember only the
+            # normal size: not a maximized one, and not the tiny size of a minimized window.
+            if state.get()[0] == "max":
+                return
             if width >= _MIN_W and height >= _MIN_H:
                 size[0], size[1] = width, height
 
@@ -226,9 +265,12 @@ def run(minimized: bool, paths: AppPaths) -> int:
                 return False  # pywebview: a closing handler returning False cancels the close
             return True
 
+        window.events.minimized += state.on_minimized
+        window.events.maximized += state.on_maximized
+        window.events.restored += state.on_restored
         window.events.resized += on_resized
         window.events.closing += on_closing
-        controller.window = _WindowPort(window)
+        controller.window = _WindowPort(window, state)
         if controller.quitting:
             # Quit from the tray before the GUI loop: pywebview's destroy() cannot work before start().
             return 0

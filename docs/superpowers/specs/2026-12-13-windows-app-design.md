@@ -77,7 +77,7 @@
 - 手順を README に書く:
   1. WSL のタスクを止める: `schtasks /Change /TN "RO market tracker" /DISABLE`（動いている取得があれば終わるのを待つ）。
   2. WSL の `serve` を止める。アプリを一度開いていたら、トレイの「終了」で終える（`tray` では窓を閉じても終わらない）。
-  3. WSL でコピー先のフォルダを作り（`mkdir -p /mnt/c/Users/<名前>/AppData/Local/ROMarketTracker`）、`python3 -c "import sqlite3; s=sqlite3.connect('data/market.db'); d=sqlite3.connect('<コピー先>/market.db'); s.backup(d)"` でコピーする（WAL の中身ごと一つのファイルになる。`sqlite3` コマンドは要らない）。コピー先に `market.db` が既にあれば（アプリを試しに開いていた）、先に消す。
+  3. WSL でコピー先のフォルダを作り（`mkdir -p /mnt/c/Users/<名前>/AppData/Local/ROMarketTracker`）、`python3 -c "import sqlite3; s=sqlite3.connect('data/market.db'); d=sqlite3.connect('<コピー先>/market.db'); s.backup(d); d.close(); s.close()"` でコピーする（WAL の中身ごと一つのファイルになる。`sqlite3` コマンドは要らない。コピー先に DB が既にあっても `backup` が正しく上書きするので、手で消さない。消すと残った `-wal` が新しいファイルに当たって壊れることがある）。
   4. アプリを開く。
 - 前の版の DB を開いたときに列を足す今の仕組みがそのまま効く。
 - 今の WSL のタスク（`RO market tracker`）は、アプリの初回の起動で、モードが `scheduler` なら .exe を呼ぶものに置き換わり、ほかのモードなら消える（下の 5）。
@@ -93,7 +93,7 @@
 | `manual` | アプリが終わる | **窓を開いている間だけ**、`tray` と同じくアプリの中で 1 時間ごとに `run_job`。閉じている間は取得しない | なし |
 
 - **モードを切り替えたとき**、アプリは選んだモードに要る登録をし、要らない登録（タスク、スタートアップ）を消す。`manual` にすれば全部消える。これが今回の「外す手段」になる（インストーラが無いため）。`はじめに.txt` に「使うのをやめるときは、手動だけにしてからフォルダを消す」と書く。
-- **起動のたびに**、登録を今のモードに合わせ直す（両方向）:
+- **起動のたびに**（アプリとしての起動＝引数なし・`--minimized` のときだけ。名前付き mutex を取った後。`fetch` は登録に触れない）、登録を今のモードに合わせ直す（両方向）:
   - 今のモードに要る登録が無い、または今の .exe の場所を指していなければ、登録し直す（フォルダを移した、新しい版に入れ替えた、に備える）。
   - 今のモードに要らない登録（タスク `RO market tracker`、スタートアップの値 `ROMarketTracker`）があれば消す。**中身が何を指していても**（WSL を呼ぶ前のタスクでも）消す。理由: DB が 2 つあると順番札（DB の中の行）も 2 つになり、互いを止めないので、同じアイテムを公式に二重に問い合わせてしまう。同じ名前のタスクはこのツールのものだけ、という前提で決めた。開発用の PC で試しに .exe を開いただけでも WSL のタスクは消える。ユーザーはこれでよいと決めた（試した時点で .exe に移ったとみなす）。
 - タスクの登録・削除は `schtasks.exe` を呼ぶ（PowerShell を経由しない。実行ポリシーの影響を受けないため）。※ Claude の判断。登録は `schtasks /Create /TN "RO market tracker" /XML <file> /F`。コマンドの引数では「取り逃した回を後で実行」「多重起動しない」「30 分で打ち切り」を指定できず、`/TR` は 261 文字の制限と、空白や日本語を含むパスの引用が危ういため。XML はコードで作り、UTF-16 LE（BOM 付き）で一時ファイルに書く: 1 時間ごとの繰り返しのトリガー、`StartWhenAvailable=true`、`MultipleInstancesPolicy=IgnoreNew`、`ExecutionTimeLimit=PT30M`、`LogonType=InteractiveToken`、`RunLevel=LeastPrivilege`、実行するのは `<exe>` と引数 `fetch`。登録先の確認は `schtasks /Query /TN ... /XML` の `<Command>` を見る。`schtasks` は `creationflags=subprocess.CREATE_NO_WINDOW` で呼び（起動のたびにコンソールの窓が一瞬出ないように）、終了コードと stderr を確かめる。スタートアップは `winreg`。
@@ -170,3 +170,5 @@
 - 1 回目（HEAD 642aedb）: CHANGES_REQUESTED。D 7 件（schtasks の XML 登録、変える既存ファイルの一覧と `fetch_mode`、yaml の import と config の読み込み、pywebview・pystray のスレッドと閉じ方、切り替えの手順と失敗時の取り消し・`settings.json` の同時書き込み、データの場所を開く API、引き継ぎの手順）を直した。
 - 1 回目の H 2 件はユーザーが決めた: zip はリンクで配る（Google Drive など）／起動時に WSL のタスクも消す（試しに開いただけでも）。S 4 件（名前付き mutex、日ごとのログと stderr、zip の中からの起動の検出、.exe の版情報）は Claude の案として入れた。
 - 2 回目（HEAD f52d666）: CHANGES_REQUESTED。D 6 件（切り替え時のトレイのアイコン、`tray` 以外での `--minimized`、schtasks のコンソールの窓、zip の中からの起動の守りの限界と案内、引き継ぎのコピー先のフォルダと `sqlite3` コマンド、終了がアプリ自身の閉じる処理で取り消されること）を直した。S 1 件（切り替えで設定を先に書く順）は Claude の案として入れた。
+- 3 回目（HEAD 97a3608）: CHANGES_REQUESTED。D 2 件（引き継ぎで DB を手で消すと残った WAL で壊れうる、合わせ直しを `fetch` で行わないこと）を直した。レビュー役が「どちらも一文の直しで、全体の再レビューは要らない」としたので、ここで打ち切った。
+- 残る限界: レビューしたエージェントは会話そのものを見ておらず、Claude が並べたユーザーの決定だけを見た。pywebview・pystray・schtasks の実際の動きは Windows で確かめていない（計画の手での確認に回す）。zip の大きさは見積もり。

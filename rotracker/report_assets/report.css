@@ -24,3 +24,8 @@ section.item { background: var(--card); border: 1px solid var(--line); border-ra
 .chart-count { position: relative; height: 90px; }
 .empty { padding: 40px 0; text-align: center; color: var(--muted); }
 .summary { margin: 4px 0 8px; }
+.combos table { border-collapse: collapse; margin: 2px 0 8px; }
+.combos td, .combos th { padding: 1px 12px 1px 0; text-align: left; font-weight: normal; }
+.combos tr.combo { cursor: pointer; }
+.combos tr.combo:hover { background: var(--line); }
+.summary div { margin: 1px 0; }

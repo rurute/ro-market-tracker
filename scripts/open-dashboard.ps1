@@ -18,9 +18,10 @@ function Test-Dashboard {
 }
 
 if (-not (Test-Dashboard)) {
-    # Array form: each element reaches wsl.exe as one argument; the sh -c script is a single one.
+    # Windows PowerShell 5.1 joins -ArgumentList elements with spaces and adds no quotes,
+    # so the sh -c script is wrapped in literal double quotes to reach wsl.exe as one argument.
     $serve = "cd '$RepoPath' && exec /usr/bin/python3 -m rotracker serve --port $Port"
-    Start-Process wsl.exe -ArgumentList @("-d", $Distro, "--", "sh", "-c", $serve) -WindowStyle Minimized
+    Start-Process wsl.exe -ArgumentList @("-d", $Distro, "--", "sh", "-c", ('"' + $serve + '"')) -WindowStyle Minimized
 
     $ready = $false
     for ($i = 0; $i -lt 20; $i++) {
@@ -28,7 +29,7 @@ if (-not (Test-Dashboard)) {
         if (Test-Dashboard) { $ready = $true; break }
     }
     if (-not $ready) {
-        Write-Error "The dashboard did not start within 10 seconds (port $Port). Check logs/ in the repo."
+        [Console]::Error.WriteLine("The dashboard did not start within 10 seconds (port $Port). Check logs/ in the repo.")
         exit 1
     }
 }

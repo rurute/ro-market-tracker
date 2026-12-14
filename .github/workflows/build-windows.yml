@@ -1,5 +1,6 @@
 # Build ROMarketTracker-<version>.zip and ROMarketTracker-setup-<version>.exe on Windows.
-#   - push a tag v<version>  -> test, build, and attach the setup and the zip to a GitHub Release of that tag
+#   - push a tag v<version>  -> test, build, and attach the setup and the zip to a DRAFT GitHub Release of that tag;
+#     write the changes into its notes and publish it by hand (the app only sees published releases)
 #   - Actions tab "Run workflow" -> test and build; download both from the run's artifacts
 name: build-windows
 
@@ -76,8 +77,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         # notes come from a UTF-8 file: Windows PowerShell 5.1 would mangle Japanese in arguments
-        # the setup and the zip are attached in one call, so /releases/latest never shows a release
-        # without the setup; a re-run of the same tag replaces both instead of failing on "release exists"
+        # the release is a draft: the notes get the changes written by hand, then it is published by hand.
+        # /releases/latest (what the app checks) skips drafts, so nobody is offered it before that.
+        # the setup and the zip are attached in one call; a re-run of the same tag replaces both
+        # (also on the draft) instead of failing on "release exists"
         run: |
           $ErrorActionPreference = 'Continue'   # gh's stderr must not become a terminating error
           $tag = $env:GITHUB_REF_NAME
@@ -87,6 +90,6 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $setup $zip --clobber
           } else {
-            gh release create $tag $setup $zip --title $tag --notes-file packaging\release-notes.md
+            gh release create $tag $setup $zip --draft --title $tag --notes-file packaging\release-notes.md
           }
           if ($LASTEXITCODE -ne 0) { exit 1 }

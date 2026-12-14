@@ -17,7 +17,7 @@
 [Setup]
 ; Fixed across versions: one uninstall entry, in-place upgrades.
 AppId={{18C19FD8-10A8-4307-A1CF-F6844D1F7753}
-AppName=RO 相場トラッカー
+AppName=RO Market Tracker
 AppVersion={#AppVersion}
 DefaultDirName={#AppDir}
 PrivilegesRequired=lowest
@@ -39,22 +39,25 @@ WizardStyle=modern
 Name: "ja"; MessagesFile: "compiler:Languages\Japanese.isl"
 
 [Messages]
-SetupAppRunningError=RO 相場トラッカーが動いているか、取得の途中です。アプリを終了するか、少し待ってから OK を押してください
-UninstallAppRunningError=RO 相場トラッカーが動いているか、取得の途中です。アプリを終了するか、少し待ってから OK を押してください
+SetupAppRunningError=RO Market Trackerが動いているか、取得の途中です。アプリを終了するか、少し待ってから OK を押してください
+UninstallAppRunningError=RO Market Trackerが動いているか、取得の途中です。アプリを終了するか、少し待ってから OK を押してください
 
 [InstallDelete]
 ; Drop the previous version's dependencies so no stale DLL survives an upgrade.
 Type: filesandordirs; Name: "{app}\_internal"
+; Shortcuts under the app's old name (RO 相場トラッカー, before 0.1.0 was published).
+Type: files; Name: "{userprograms}\RO 相場トラッカー.lnk"
+Type: files; Name: "{userdesktop}\RO 相場トラッカー.lnk"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [Icons]
-Name: "{userprograms}\RO 相場トラッカー"; Filename: "{app}\ROMarketTracker.exe"
-Name: "{userdesktop}\RO 相場トラッカー"; Filename: "{app}\ROMarketTracker.exe"
+Name: "{userprograms}\RO Market Tracker"; Filename: "{app}\ROMarketTracker.exe"
+Name: "{userdesktop}\RO Market Tracker"; Filename: "{app}\ROMarketTracker.exe"
 
 [Run]
-Filename: "{app}\ROMarketTracker.exe"; Description: "ROMarketTracker を開く"; Flags: postinstall nowait; Check: ShouldLaunch
+Filename: "{app}\ROMarketTracker.exe"; Description: "RO Market Tracker を開く"; Flags: postinstall nowait; Check: ShouldLaunch
 
 [UninstallRun]
 ; Remove the scheduled task and the Run value, whatever they point at. A failure does not stop the uninstall.

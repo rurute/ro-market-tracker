@@ -21,7 +21,7 @@
     upper: ["帯の中・上半分", "mid"],
     above: ["普段の帯より上", "hi"],
   };
-  const CARD_STATUS_LABEL = { pending: "未確認", fetch_failed: "取得失敗・次回再確認", not_found: "カードが見つからない", no_trades: "カードの取引なし", invalid: "カードの相場が単価以上" };
+  const CARD_STATUS_LABEL = { pending: "未確認", fetch_failed: "取得失敗・次回再確認", not_found: "カードが見つからない", no_trades: "カードの取引なし", invalid: "カードの価格が単価以上" };
   const GROUPS = [
     ["refine", "精錬", I.refine, (v) => `+${v}`],
     ["enchant", "エンチャ", I.enchant, (v) => (v ? "あり" : "なし")],
@@ -341,7 +341,7 @@
       : level === "warn" ? "● 直近 7 日に問題が記録されたアイテムがあります"
       : data.job_last_run_at && firstActive() ? "● 全アイテム取得 OK"
       : null;
-    const parts = [el("h1", {}, "RO 相場トラッカー"), searchBox,
+    const parts = [el("h1", {}, "RO Market Tracker"), searchBox,
       msg ? el("span", { class: `state ${level}` }, msg) : null,
       ...updateBanner(),
       data.schedule_hint ? el("span", { class: "state warn" }, `● ${data.fetch_mode === "scheduler" ? T.scheduleHintApp : T.scheduleHint}`) : null,

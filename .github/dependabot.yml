@@ -1,0 +1,20 @@
+# Monthly version updates. Each ecosystem's updates come as one grouped pull request,
+# and still have to pass the required "test" check before they can be merged.
+# requirements-windows.txt pins the Windows build; after an update, also run build-windows ("Run workflow").
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      pip:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      github-actions:
+        patterns: ["*"]

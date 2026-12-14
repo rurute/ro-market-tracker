@@ -285,6 +285,20 @@ class UpdaterFlowTest(unittest.TestCase):
         self.assertEqual(u3.status()["status"], "error")
         self.assertIn("v0.2.0 に更新できませんでした", u3.status()["message"])
 
+    def test_failure_hidden_once_a_newer_release_is_found(self):
+        # v0.2.0 failed; then v0.3.0 is published: the old failure no longer matters
+        u = self.ready()
+        u.record_attempt(u.log_path())
+        u2 = self.make(release=REL("v0.3.0", digest=sha(DATA)), payload=DATA)
+        with self.assertLogs("rotracker", "WARNING"):
+            u2.startup()
+        self.assertIn("v0.2.0 に更新できませんでした", u2.status()["message"])  # before the check
+        u2.check(manual=False)
+        st = u2.status()
+        self.assertEqual((st["status"], st["latest"]), ("ready", "0.3.0"))
+        self.assertIsNone(st["message"])
+        self.assertTrue(u2.auto_install_allowed())
+
     def test_attempt_succeeded_is_removed(self):
         u = self.ready()
         u.record_attempt(u.log_path())

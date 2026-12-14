@@ -64,10 +64,12 @@
     updNotify: (v) => `新しい版 v${v} があります`,
   };
   const MODE_OPTIONS = [
-    ["tray", "トレイ常駐", "窓を閉じてもトレイに残り、1 時間ごとに取得します"],
-    ["scheduler", "タスクスケジューラ", "アプリを閉じていても、Windows が 1 時間ごとに取得します"],
-    ["manual", "手動だけ", "アプリを開いている間だけ、1 時間ごとに取得します"],
+    ["tray", "トレイ常駐", "窓を閉じてもトレイに残って取得を続けます"],
+    ["scheduler", "タスクスケジューラ", "アプリを閉じていても Windows が取得を続けます"],
+    ["manual", "手動だけ", "アプリを開いている間だけ取得します"],
   ];
+  // Same wording as the README: the hourly run only fetches the items whose next time has come.
+  const MODE_NOTE = "取得するかどうかを 1 時間ごとに確かめ、次の取得の時刻が来たアイテムだけを取得します（間隔はアイテムごとに 3〜24 時間）";
   const NOTE_TEXT = { busy: T.busy, crowded: T.crowded };
 
   function el(tag, attrs, ...children) {
@@ -529,6 +531,7 @@
     auto.disabled = dis || info.mode !== "tray";
     box.append(
       ...radios,
+      el("div", { class: "muted" }, MODE_NOTE),
       el("label", { class: "opt" }, auto, el("span", {}, T.autostart)),
       el("div", { class: "srow" },
         el("button", { type: "button", class: "btn", onclick: () => api("/api/app/open-data-dir", { method: "POST" }).catch(() => null) }, T.openDataDir),

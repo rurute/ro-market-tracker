@@ -378,11 +378,16 @@ class Updater:
     def status(self) -> dict:
         with self._lock:
             state, message = self._state, self._message
-            if self._failure is not None and not (state == "error" and message):
-                message = self._failure
+            rel = self._release
+            # A failure for an older version than the release now known no longer matters.
+            failure = self._failure
+            if failure is not None and rel is not None and self._attempt is not None \
+                    and parse_version(rel.version) > parse_version(self._attempt["version"]):
+                failure = None
+            if failure is not None and not (state == "error" and message):
+                message = failure
                 if state == "idle":
                     state = "error"
-            rel = self._release
             return {
                 "available": True,
                 "status": state,

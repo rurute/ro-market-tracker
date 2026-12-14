@@ -22,7 +22,7 @@ README の使い方に書いていない細目。
 
 - 「Run workflow」のボタンは、ワークフローのファイルが既定のブランチ（`main`）に入ってから出る。それまではタグを push して動かす。
 - **試しに作る**: GitHub の Actions タブ → `build-windows` → 「Run workflow」。終わったら、その実行の「Artifacts」から `ROMarketTracker-build` をダウンロードする（zip と setup が、もう 1 段 zip に包まれている）。
-- **リリースする**: `rotracker/__init__.py` の `__version__` を上げて commit し、同じ版のタグを push する（例 `git tag v1.0.0 && git push origin v1.0.0`）。タグと `__version__` が違えば止まる。通れば、そのタグの GitHub Release に setup と zip が一度に付く（下書きや pre-release にしない。アプリは `/releases/latest` を見る）。
+- **リリースする**: `rotracker/__init__.py` の `__version__` を上げて commit し、同じ版のタグを push する（例 `git tag v1.0.1 && git push origin v1.0.1`）。タグと `__version__` が違えば止まる。通れば、そのタグの GitHub Release に setup と zip が一度に付く（下書きや pre-release にしない。アプリは `/releases/latest` を見る）。
 
 ワークフローの流れ: Windows でテスト（`python -m unittest discover -s tests`）→ `scripts/build-windows.ps1 -PythonExe <Python 3.12>`。スクリプトは、リポジトリを `%TEMP%\rotracker-build` へ `robocopy` でコピー → venv を作って `requirements-windows.txt`（版を固定）を入れる → アイコンと版情報を作る → PyInstaller（onedir）→ `はじめに.txt` とライセンス文（`LICENSES\`）を入れる → zip（`packaging/make_zip.py`。日本語のファイル名を UTF-8 で書く）→ Inno Setup 6 の `ISCC.exe` で setup（`packaging/installer.iss`。`/DAppVersion=<版>`）→ zip と setup をリポジトリの `dist\` にコピー。`ISCC.exe` は `-Iscc <path>` で渡せ、省くと `Program Files (x86)` と `Program Files` の `Inno Setup 6\` を探す。runner に Inno Setup が無ければ、ワークフローが choco で入れる。ライセンス文が見つからない同梱パッケージが 1 つでもあれば失敗する。
 

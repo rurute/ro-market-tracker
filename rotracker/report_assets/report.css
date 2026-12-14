@@ -79,9 +79,22 @@ button { font: inherit; color: inherit; }
 .badge.mid { background: var(--mid-bg); color: var(--mid-fg); }
 
 /* detail */
-#detail { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-top: 16px; }
-#detail:empty { display: none; }
-.dhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 16px; }
+#notice { margin: 0 0 10px; }
+#notice[hidden] { display: none; }
+/* the detail opens as a popup over the list (#18) */
+#pop { position: fixed; inset: 0; z-index: 20; }
+#pop[hidden] { display: none; }
+.pop-back { position: absolute; inset: 0; background: rgba(15, 20, 30, .45); }
+#detail { position: absolute; inset: 24px max(24px, calc((100% - 1240px) / 2)); overflow: auto; overscroll-behavior: contain; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; box-shadow: 0 10px 30px rgba(0, 0, 0, .3); }
+#detail:focus { outline: none; }
+@media (max-width: 800px) { #detail { inset: 8px; padding: 12px; } }
+.dhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+.dhead .dshort { margin-left: auto; }
+.pnav { display: flex; gap: 6px; margin-left: auto; align-self: center; }
+.dhead .dshort + .pnav { margin-left: 0; }
+.pnav button { padding: 2px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); cursor: pointer; }
+.pnav button:hover:not(:disabled), .pnav button:focus-visible { border-color: var(--accent); outline: none; }
+.pnav button:disabled { opacity: .45; cursor: default; }
 .dhead h2 { font-size: 20px; margin: 0; }
 .upd { margin-left: 10px; font-size: 15px; font-weight: normal; color: var(--warn); }
 .upd.err { color: var(--err); }

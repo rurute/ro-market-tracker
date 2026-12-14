@@ -42,7 +42,9 @@ class SlotTest(unittest.TestCase):
         lock = threading.Lock()
 
         def worker(name):
-            s = self.slot(name)
+            # A lease long enough that a stalled CI machine cannot let it expire mid-hold:
+            # an expired lease lets the other thread take the slot without the gap, by design.
+            s = self.slot(name, lease=5.0, renew_every=1.0)
             try:
                 for _ in range(5):
                     self.assertTrue(s.acquire(5))

@@ -62,7 +62,10 @@ Windows アプリを友人数人に配っている（配っていく）。**一�
 - 中身は PyInstaller の出力フォルダ（`dist\ROMarketTracker\`）全部と `はじめに.txt`・`LICENSES\`。上書きのときは、前の版のファイルで新しい版に無いものも消す（`[InstallDelete]` で `{app}\_internal` を消してから入れる。PyInstaller の依存の入れ替えで古い DLL が残らないように）。※ Claude の判断。
 - **動いているアプリ・取得を待つ**: アプリ（mutex `Local\ROMarketTracker`）と、`fetch`（新しく足す mutex `Local\ROMarketTrackerFetch`、下の 4）が動いている間は入れ替えない。
   - 画面ありで実行したとき: `AppMutex` に両方の名前を渡し、「閉じてください」を出す（Inno Setup の標準）。
-  - 自動更新で黙って実行したとき（`/SILENT`・`/VERYSILENT`）: `[Code]` の `InitializeSetup` で、両方の mutex が無くなるまで最大 60 秒待つ（アプリは setup を起動した直後に終わるので、その終わりを待つ。`fetch` は最長 30 分だが、たいてい数十秒）。60 秒で無くならなければ、何もせずに終わる（終了コードは 0 以外）。次のアプリの起動で、まだ新しい版があれば同じ流れをもう一度通る。※ Claude の判断。
+  - 自動更新で黙って実行したとき（`/SILENT`・`/VERYSILENT`）: `[Code]` の `InitializeSetup` で、両方の mutex が無くなるまで最大 60 秒待つ（アプリは setup を起動した直後に終わるので、その終わりを待つ。`fetch` は最長 30 分だが、たいてい数十秒）。60 秒で無くならなければ、何もせずに終わる（終了コードは 0 以外。ファイルには触れていないので古い版はそのまま動く）。次のアプリの起動で、まだ新しい版があれば同じ流れをもう一度通る。※ Claude の判断。Inno Setup の順番は `InitializeSetup` → `AppMutex` の確認 → `SetupMutex` なので、待った後の `AppMutex` の確認はそのまま通る（レビューで確認）。待っている 60 秒の間は、`/SILENT` でも画面に何も出ない。
+- **入れ替えの最中にアプリや `fetch` を起こさない**（レビュー D1）: setup は待ち始める**前に**自分の mutex（`ROMarketTrackerSetup`。`SetupMutex` と同じ名前を `[Code]` で先に作る。名前の細部は builder に任せる）を作り、終わるまで持つ。アプリ（引数なし・`--minimized`）は起動の最初にこの mutex を見て、あれば「更新しています。少し待ってから開いてください」を出して終わる（開き直しは setup の最後に起こすので、この起動とはぶつからない）。`fetch` はあれば何もせずに終了コード 0 で終わる（次の回に取る）。`unregister` は見ない。
+- `CloseApplications=no`（Restart Manager にアプリや `fetch` を閉じさせない。閉じ方はアプリ自身と mutex を待つことで決める）。
+- `AppMutex` で出る「動いています」の文言（`[Messages]` の `SetupAppRunningError` / `UninstallAppRunningError`）は、「RO 相場トラッカーが動いているか、取得の途中です。アプリを終了するか、少し待ってから OK を押してください」に変える（友人には `fetch` の窓が無く、閉じるものが見えないため。レビュー S5）。
 - setup のログ: 自動更新ではアプリが `/LOG="<データの場所>\logs\setup-<版>.log"` を渡す（失敗の調べ用）。
 - **アンインストール**:
   - アプリか `fetch` が動いていれば、閉じるよう求める（`AppMutex`）。
@@ -98,6 +101,8 @@ Windows アプリを友人数人に配っている（配っていく）。**一�
 - `GET https://api.github.com/repos/rurute/ro-market-tracker/releases/latest`（下書きと pre-release は含まれない）。`User-Agent: ROMarketTracker/<版>`、`Accept: application/vnd.github+json`。システムのプロキシの設定に従う（`127.0.0.1` への呼び出しとは違い、プロキシを外さない）。タイムアウトは 30 秒。※ Claude の判断。
 - 確認の先は、環境変数 `ROTRACKER_UPDATE_URL` があればそちらにする（手での確かめ用。public にする前や、ローカルの偽の Release で試すため）。※ Claude の判断。
 - 新しいかどうか: `tag_name` から先頭の `v` を除き、`X.Y.Z` の数の並びとして `__version__` より**大きい**ときだけ新しいとする。形が違う（数でない、`-` 付きなど）ものは無視する。
+- ダウンロードの URL（`browser_download_url`）とページの URL（`html_url`。`open-page` はこれを開く）は `https://` のものだけ使う。`ROTRACKER_UPDATE_URL` を使っているときだけ `http://` も許す（ローカルの偽の Release のため。レビュー S4）。
+- 守れる範囲: SHA-256 の照合で防げるのは、壊れたファイルと経路の途中での差し替えだけ。GitHub のアカウントが乗っ取られて Release ごと差し替えられたら防げない。署名をしない（決定済み）以上、これは受け入れる（レビュー S4）。
 - 使う添付ファイル: 名前が `ROMarketTracker-setup-<版>.exe` のもの。その `digest`（`sha256:<16進>`）を照合に使う。添付が無い、`digest` が無いときは、入れたアプリでも zip のときと同じ「ダウンロードのページを開く」の表示に落とす（確かめられないものは入れない）。
 
 #### ダウンロード
@@ -113,8 +118,11 @@ Windows アプリを友人数人に配っている（配っていく）。**一�
 - **準備ができたまま終了したとき**: アプリの終わり（`shutdown` の後）に、setup を `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=...` で、開き直しの印を付けずに起動する。対象はユーザーが終えたとき: トレイの「終了」、`scheduler` と `manual` で窓を閉じたとき。**Windows のサインアウト・シャットダウン・タスクマネージャーで終わるときは起動しない**（次の起動の後、また「再起動して更新」が出る）。
 - 開き直しの印の渡し方（setup のコマンドラインの独自の引数など）は builder に任せる。開き直すのは `ROMarketTracker.exe`（引数なし。モードが `tray` でも窓を出す）。
 - setup を起動できなかったら、アプリは終わらずに ⚙ とヘッダーにエラーを出す。
+- **取得中は入れ替えを始めない**（レビュー S2）: setup を起動する前に、アプリは `Local\ROMarketTrackerFetch`（タスクスケジューラの `fetch`）を見る。あれば、ボタンのときは「取得の途中です。終わってから押してください」と返して終わらず、終了時のときは入れ替えを見送る（失敗に数えない）。アプリの中の定期取得は、アプリが終わるときに今のとおり止まるので見なくてよい。この確認と setup の待ちの間に `fetch` が始まって 60 秒で終わらなかったときだけ、失敗に数えられる（まれなので受け入れる）。
+- **実行の直前にもう一度照合する**（レビュー S4）: setup を起動する直前に SHA-256 を計り直し、`digest` と合わなければ起動せずに消し、取り直しに回す（ダウンロードから起動まで何日も空きうるため）。
 - **入れ替えの失敗**（builder check の問い 1。※ Claude の判断）:
-  - 開き直しの印があれば、setup は**成功しても失敗しても**最後にアプリを開く（失敗なら古い版のまま開く。Inno Setup は途中の失敗で入れたファイルを戻す）。押したのに何も開かない、をなくすため。
+  - 開き直しの印があれば、setup は**成功しても失敗しても**最後にアプリを開く（押したのに何も開かない、をなくすため）。成功のときは `[Run]` の postinstall で、失敗のときは `DeinitializeSetup` で開き、二重に開かないようにする。`[Run]` の postinstall は黙っての実行でも動くので、開き直しの印を見る `Check:` で、終了時の `/VERYSILENT` では開かないようにする（レビュー S1）。
+  - **Inno Setup は途中の失敗で、上書きしたファイルや `[InstallDelete]` で消したファイルを元に戻さない**（戻すのは新しく足したものだけ。レビュー D1）。失敗の多く（取得中・アプリが終わらない）は、ファイルに触れる前の 60 秒の待ちで止まるので古い版が残る。コピーの途中の失敗（ディスクが一杯など）では、起動できない状態が残りうる。そのときの立ち直り方は「Release のページから setup を入れ直す（データは残る）」で、`はじめに.txt` と README の「困ったとき」に書く。setup の終わりに開いたアプリが起動できなければ、`attempt.json` による失敗の表示も出ないが、この案内で補う。
   - アプリは setup を起動する前に `updates\attempt.json`（入れようとした版、時刻、ログの場所）を書く。起動時にこれがあり、`__version__` がその版より古ければ、入れ替えは失敗したとみなし、ヘッダーと ⚙ に「v0.2.0 に更新できませんでした。ログ: <場所>」を出す（`status: error`。`error` は手で押した確認の失敗と、この場合に出す）。`__version__` が同じか新しければ、成功として消す。
   - 失敗の後も、準備のできた setup があれば「再起動して更新」は出し、終了時の黙っての入れ替えも試し続ける（原因が「取得の途中だった」なら次は通るため）。同じ版で 3 回続けて失敗したら、終了時の黙っての入れ替えはやめ、ボタンでだけ試す（失敗の表示は出し続ける）。
 - **前に取ったものの使い回し**（builder check の問い 2。※ Claude の判断）: 起動の 1 分後の確認で、`latest` の setup が `updates\` に名前どおりにあれば、SHA-256 を計り直し、`digest` と合えば取り直さずに `ready` にする。合わなければ消して取り直す。
@@ -129,7 +137,7 @@ Windows アプリを友人数人に配っている（配っていく）。**一�
 
 ### 4. `fetch` の mutex
 
-- `fetch` は始めに名前付き mutex `Local\ROMarketTrackerFetch` を作り、終わるまで持つ（.exe のときだけ。取れなくても、同時に走るのを止めはしない: 二重の取得は今の順番札が防ぐ）。setup がこれを見て、取得の途中で .exe を入れ替えないようにする。
+- `fetch` は始めに名前付き mutex `Local\ROMarketTrackerFetch` を作り、終わるまで持つ（.exe のときだけ。取れなくても、同時に走るのを止めはしない: 二重の取得は今の順番札が防ぐ）。setup がこれを見て、取得の途中で .exe を入れ替えないようにする。その前に setup の mutex を見て、あれば何もせずに終わる（1 の「入れ替えの最中に…」）。
 
 ### 5. コードの分け方
 
@@ -140,7 +148,8 @@ Windows アプリを友人数人に配っている（配っていく）。**一�
 ### 6. ビルドとリリース
 
 - `build-windows.ps1`: 今の zip の後に、Inno Setup の `ISCC.exe` で `dist\ROMarketTracker-setup-<版>.exe` を作り、リポジトリの `dist\` にコピーする。`ISCC.exe` の場所は引数で渡せ、無ければ標準の場所を探す。
-- ワークフロー: Inno Setup が runner に無ければ入れる（版を固定）。成果物と Release に、setup と zip の両方を付ける。Release は下書きでも pre-release でもない普通の Release にする（`/releases/latest` に出るように。今のまま）。
+- ワークフロー: Inno Setup が runner に無ければ入れる（版を固定。今の windows-latest には 6.7.1 が入っている、とレビューで確認）。成果物と Release に、setup と zip の両方を付ける。Release を作るときは setup と zip を**一度に**付ける（`gh release create <tag> <setup> <zip>`。setup がまだ無い一瞬に `latest` を見たアプリが `notify` に落ちないように。レビュー S3）。付け直し（`--clobber`）で `digest` が変わっても、照合の失敗 → 取り直しで済む。
+- `.iss` は UTF-8（BOM 付き）で保存するか、日本語のファイル名をワイルドカードで扱う（今の build script と同じ。レビュー S6）。Release は下書きでも pre-release でもない普通の Release にする（`/releases/latest` に出るように。今のまま）。
 - `packaging/release-notes.md`: setup を勧め、zip は「入れずに使いたい人向け（自動更新しない）」と書く。
 - 版の決まりは今のまま（`__version__` とタグが同じでなければ止まる）。
 
@@ -150,7 +159,7 @@ Windows アプリを友人数人に配っている（配っていく）。**一�
 
 ### 8. テスト
 
-- WSL で: 入れ替えの失敗の検出（`attempt.json`）と 3 回での打ち切り、残っていた setup の使い回し、版の比較、Release の JSON の読み取り（添付・`digest` が無いとき）、状態の移り変わり（確認 → ダウンロード → 照合 → 準備）、照合の失敗、前のダウンロードの片付け、入れたアプリ／zip／開発の分かれ、終了の理由ごとの入れ替えの有無、`/api/update*`、`unregister`（偽の backend で）、`ROTRACKER_UPDATE_URL`。
+- WSL で: 取得中の入れ替えの見送り、実行の直前の照合、URL の `https` の決まり、setup の mutex があるときのアプリと `fetch` の終わり方（mutex の確認は差し替えられる形にする）、入れ替えの失敗の検出（`attempt.json`）と 3 回での打ち切り、残っていた setup の使い回し、版の比較、Release の JSON の読み取り（添付・`digest` が無いとき）、状態の移り変わり（確認 → ダウンロード → 照合 → 準備）、照合の失敗、前のダウンロードの片付け、入れたアプリ／zip／開発の分かれ、終了の理由ごとの入れ替えの有無、`/api/update*`、`unregister`（偽の backend で）、`ROTRACKER_UPDATE_URL`。
 - Windows でしか確かめられないもの（Inno Setup の実際の動き、黙っての入れ替えと開き直し、mutex を待つこと、アンインストールでの登録とデータの扱い、SmartScreen の出方）は、`docs/windows-manual-checks.md` に手での確かめとして足す。リポジトリが private の間は、`ROTRACKER_UPDATE_URL` でローカルの偽の Release（`python -m http.server` で JSON と setup を出す）を使って確かめる。
 
 ## builder に任せること
@@ -159,3 +168,10 @@ Windows アプリを友人数人に配っている（配っていく）。**一�
 - 「入れたアプリ」の見分け方、開き直しの印の渡し方。
 - ヘッダーの表示と ⚙ の細かい見た目（今の画面の作法に合わせる）。
 - ダウンロードの進み具合の数え方の細部。
+
+## レビューの記録
+
+このプロジェクトでは、spec のレビューを Codex ではなく、新しく起動した別の Claude のエージェントで行う（ユーザーの指示、2026-12-13）。分類は D（欠陥）・S（範囲外の提案）・H（ユーザーの判断が要る）。
+
+- 作り手の目での確認（builder check）: 問い 2 件（入れ替えの失敗をどう扱うか、残っていた setup を使い回すか）。どちらも Claude の判断で決めて反映した（3 の「入れ替え」）。
+- 1 回目（HEAD 32ea624）: CHANGES_REQUESTED。D 1 件: Inno Setup は途中の失敗で上書きしたファイルを戻さない → 記述を直し、立ち直り方（setup の入れ直し）、入れ替え中にアプリと `fetch` を起こさない setup の mutex、`CloseApplications=no` を足した。S 6 件（postinstall の黙っての実行での動き、取得中の入れ替えを失敗に数えない、Release に setup と zip を一度に付ける、更新の経路の安全、`AppMutex` の文言、`.iss` の文字コード）は Claude の案として入れた。H は無し。外部の道具についての主張（`InitializeSetup` と `AppMutex` の順、`DeinitializeSetup`、runner の Inno Setup、`Japanese.isl`、子プロセスが道連れにならないこと）は裏が取れた。`digest` の欄はレビュー役の記憶によるもので、実物では確かめていない（無ければ `notify` に落ちる）。

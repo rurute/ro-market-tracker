@@ -1,10 +1,13 @@
-﻿RO 相場トラッカー
+﻿RO Market Tracker
+
+■ 初めて開くときの青い画面について
+初めて開くと、青い画面で「Windows によって PC が保護されました」と出ます。
+このアプリは署名（有料の証明書）をしていないため、Windows が念のため出す表示です。
+「詳細情報」を押すと出る「実行」ボタンで進めてください。
 
 ■ 入れ方（おすすめ: インストーラ）
 1. ROMarketTracker-setup-<版>.exe を開きます。管理者の許可は要りません。
-   「Windows によって PC が保護されました」（SmartScreen）と出たら「詳細情報」→「実行」を押してください
-   （このアプリは署名していません）。
-2. 入れ終わるとアプリが開きます。スタートメニューとデスクトップに「RO 相場トラッカー」ができます。
+2. 入れ終わるとアプリが開きます。スタートメニューとデスクトップに「RO Market Tracker」ができます。
 入れ先は %LOCALAPPDATA%\Programs\ROMarketTracker です（選べません）。
 
 ■ zip で使う場合（入れずに使いたい人向け）
@@ -36,7 +39,7 @@ zip のまま使うなら、古いフォルダを消してから新しい zip �
 3. 古いフォルダを消します。データはそのまま使えます。
 
 ■ 使うのをやめるとき（アンインストール）
-Windows の「設定」→「アプリ」から「RO 相場トラッカー」をアンインストールします。
+Windows の「設定」→「アプリ」から「RO Market Tracker」をアンインストールします。
 タスクスケジューラやスタートアップの登録も消えます。
 最後に「データ（%LOCALAPPDATA%\ROMarketTracker）も消しますか？」と聞かれます。
 「いいえ」ならデータは残り、入れ直すとそのまま使えます。
@@ -50,7 +53,7 @@ ROMarketTracker-setup-<版>.exe をダウンロードして入れ直してくだ
 
 ■ Discord に貼る案内文の例
 ----------------------------------------
-RO 相場トラッカー（Windows 用）です。
+RO Market Tracker（Windows 用）です。
 ダウンロード: https://github.com/rurute/ro-market-tracker/releases/latest
 1. ROMarketTracker-setup-<版>.exe をダウンロードして開きます。
    「Windows によって PC が保護されました」と出たら「詳細情報」→「実行」を押します。

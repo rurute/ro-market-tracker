@@ -33,7 +33,7 @@ from .updater import (
 
 log = logging.getLogger("rotracker")
 
-TITLE = "RO 相場トラッカー"
+TITLE = "RO Market Tracker"
 MUTEX_NAME = APP
 TRAY_NAME = "ROMarketTracker"
 ERROR_ALREADY_EXISTS = 183
@@ -46,7 +46,7 @@ MSG_NO_WEBVIEW2 = (
     "画面の表示に必要な Microsoft Edge WebView2 ランタイムが見つかりません。"
     "https://developer.microsoft.com/microsoft-edge/webview2/ から入れてから、もう一度開いてください。"
 )
-MSG_ALREADY_RUNNING = "RO 相場トラッカーはすでに起動しています。タスクトレイを確かめてください。"
+MSG_ALREADY_RUNNING = "RO Market Trackerはすでに起動しています。タスクトレイを確かめてください。"
 
 MB_OK = 0x0
 MB_ICONERROR = 0x10

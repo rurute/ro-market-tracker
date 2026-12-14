@@ -65,7 +65,7 @@ Windows アプリを友人数人に配っている（配っていく）。**一�
   - 自動更新で黙って実行したとき（`/SILENT`・`/VERYSILENT`）: `[Code]` の `InitializeSetup` で、両方の mutex が無くなるまで最大 60 秒待つ（アプリは setup を起動した直後に終わるので、その終わりを待つ。`fetch` は最長 30 分だが、たいてい数十秒）。60 秒で無くならなければ、何もせずに終わる（終了コードは 0 以外。ファイルには触れていないので古い版はそのまま動く）。次のアプリの起動で、まだ新しい版があれば同じ流れをもう一度通る。※ Claude の判断。Inno Setup の順番は `InitializeSetup` → `AppMutex` の確認 → `SetupMutex` なので、待った後の `AppMutex` の確認はそのまま通る（レビューで確認）。待っている 60 秒の間は、`/SILENT` でも画面に何も出ない。
 - **入れ替えの最中にアプリや `fetch` を起こさない**（レビュー 1 回目 D1、2 回目 D1〜D3）:
   - setup の mutex（`Local\ROMarketTrackerSetup`。名前の細部は builder に任せる）は `[Code]` だけで扱う。`SetupMutex` ディレクティブは**使わない**（`InitializeSetup` で作った同じ名前を、その後の `SetupMutex` の確認が自分のものと見分けられずに止まるため）。
-  - setup は `InitializeSetup` の最初にこの mutex を作る。すでにあれば（別の setup が動いている）False を返して終わる。作れたら、アプリと `fetch` の mutex が無くなるのを待つ（上の 60 秒）。
+  - setup は `InitializeSetup` の最初にこの mutex を作る（Inno Setup 組み込みの `CreateMutex` は handle を返さず閉じられないので、kernel32 の `CreateMutexW` / `CloseHandle` を external で宣言して使い、すでにあるかは `DLLGetLastError` で見る。レビュー 3 回目 S1）。すでにあれば（別の setup が動いている）False を返して終わる。黙っての実行でないときは、その前に「更新の途中です。少し待ってからもう一度開いてください」を出す（レビュー 3 回目 S2）。作れたら、アプリと `fetch` の mutex が無くなるのを待つ（上の 60 秒）。待ちが通った直後に起動したアプリや `fetch` が、setup の mutex に気づいて手放すまでの一瞬に `AppMutex` の確認が当たると、黙っての実行では setup が止まりうる。失敗に数えられ、次で通るので、まれなこととして受け入れる（レビュー 3 回目 S3）。
   - setup はファイルを入れ終えたところ（`CurStepChanged(ssPostInstall)`）でこの mutex を閉じ、成功の目印を立てる。失敗で終わるときは `DeinitializeSetup` で閉じる。**アプリを開くのは、必ず閉じた後**（開いたアプリがこの mutex を見て終わってしまわないように）。
   - アプリ（引数なし・`--minimized`）と `fetch` は、**自分の mutex を先に作り、その後で** setup の mutex を見る。あれば自分の mutex を手放して終わる: アプリは「更新しています。少し待ってから開いてください」を出し、`fetch` は何もせずに終了コード 0（次の回に取る）。setup は自分の mutex を作ってから相手の mutex を待つので、この順ならどちらかが必ず相手に気づく。`unregister` は見ない。
 - `CloseApplications=no`（Restart Manager にアプリや `fetch` を閉じさせない。閉じ方はアプリ自身と mutex を待つことで決める）。
@@ -112,7 +112,7 @@ Windows アプリを友人数人に配っている（配っていく）。**一�
 #### ダウンロード
 
 - 置き場所は `%LOCALAPPDATA%\ROMarketTracker\updates\`。`<名前>.part` に書き、終わったら SHA-256 を確かめ、合えば `<名前>` に名前を変える。合わなければ消し、失敗として扱う。
-- 前に取ったもの（今の版と同じか古い setup、途中の `.part`）は、アプリの起動のときに消す。
+- 前に取ったもの（今の版と同じか古い setup、途中の `.part`）は、アプリの起動のときに消す。消せなければ（開き直しでは、今まさに動いている setup が対象になり、使われているので消せない）無視してログに書き、次の起動で消す（レビュー 3 回目 D1）。
 - 失敗したら、次の確認（6 時間後、または手で押したとき）でやり直す。手で押したときの失敗だけ、理由を ⚙ に出す。
 - ダウンロード中は ⚙ に「ダウンロードしています… 42%」と出す。
 
@@ -163,7 +163,7 @@ Windows アプリを友人数人に配っている（配っていく）。**一�
 
 ### 8. テスト
 
-- WSL で: アプリと `fetch` が自分の mutex を作ってから setup の mutex を見る順、取得中の入れ替えの見送り、実行の直前の照合、URL の `https` の決まり、setup の mutex があるときのアプリと `fetch` の終わり方（mutex の確認は差し替えられる形にする）、入れ替えの失敗の検出（`attempt.json`）と 3 回での打ち切り、残っていた setup の使い回し、版の比較、Release の JSON の読み取り（添付・`digest` が無いとき）、状態の移り変わり（確認 → ダウンロード → 照合 → 準備）、照合の失敗、前のダウンロードの片付け、入れたアプリ／zip／開発の分かれ、終了の理由ごとの入れ替えの有無、`/api/update*`、`unregister`（偽の backend で）、`ROTRACKER_UPDATE_URL`。
+- WSL で: アプリと `fetch` が自分の mutex を作ってから setup の mutex を見る順、取得中の入れ替えの見送り、実行の直前の照合、URL の `https` の決まり、setup の mutex があるときのアプリと `fetch` の終わり方（mutex の確認は差し替えられる形にする）、入れ替えの失敗の検出（`attempt.json`）と 3 回での打ち切り、残っていた setup の使い回し、版の比較、Release の JSON の読み取り（添付・`digest` が無いとき）、状態の移り変わり（確認 → ダウンロード → 照合 → 準備）、照合の失敗、前のダウンロードの片付け（消せないときを含む）、入れたアプリ／zip／開発の分かれ、終了の理由ごとの入れ替えの有無、`/api/update*`、`unregister`（偽の backend で）、`ROTRACKER_UPDATE_URL`。
 - Windows でしか確かめられないもの（Inno Setup の実際の動き、黙っての入れ替えと開き直し（開き直したアプリが本当に開くこと）、画面ありのインストールの最後に開くこと、setup の最中にアプリを手で開いたときの案内、mutex を待つこと、アンインストールでの登録とデータの扱い、SmartScreen の出方）は、`docs/windows-manual-checks.md` に手での確かめとして足す。リポジトリが private の間は、`ROTRACKER_UPDATE_URL` でローカルの偽の Release（`python -m http.server` で JSON と setup を出す）を使って確かめる。
 
 ## builder に任せること
@@ -180,3 +180,5 @@ Windows アプリを友人数人に配っている（配っていく）。**一�
 - 作り手の目での確認（builder check）: 問い 2 件（入れ替えの失敗をどう扱うか、残っていた setup を使い回すか）。どちらも Claude の判断で決めて反映した（3 の「入れ替え」）。
 - 1 回目（HEAD 32ea624）: CHANGES_REQUESTED。D 1 件: Inno Setup は途中の失敗で上書きしたファイルを戻さない → 記述を直し、立ち直り方（setup の入れ直し）、入れ替え中にアプリと `fetch` を起こさない setup の mutex、`CloseApplications=no` を足した。S 6 件（postinstall の黙っての実行での動き、取得中の入れ替えを失敗に数えない、Release に setup と zip を一度に付ける、更新の経路の安全、`AppMutex` の文言、`.iss` の文字コード）は Claude の案として入れた。H は無し。外部の道具についての主張（`InitializeSetup` と `AppMutex` の順、`DeinitializeSetup`、runner の Inno Setup、`Japanese.isl`、子プロセスが道連れにならないこと）は裏が取れた。`digest` の欄はレビュー役の記憶によるもので、実物では確かめていない（無ければ `notify` に落ちる）。
 - 2 回目（HEAD c1344b9）: CHANGES_REQUESTED。D 3 件（`SetupMutex` と `[Code]` で同じ名前を作ると setup が自分で止まる、開き直したアプリが setup の mutex を見て終わる、mutex を見る順の競争）を直した: `SetupMutex` は使わず `[Code]` だけで扱う、`ssPostInstall` と `DeinitializeSetup` で閉じてから開く、アプリと `fetch` は自分の mutex を先に作ってから setup の mutex を見る。S 3 件（文言の変更が別の場面に出る → `SetupMutex` をやめたので消えた、二重に開かない目印、手での確かめの項目）は入れた。
+- 3 回目（HEAD 8f8582e）: CHANGES_REQUESTED。2 回目の D 3 件の直しは正しいと確認された。D 1 件（開き直したアプリが、動いている setup を消そうとして失敗する → 消せなければ無視して次の起動で消す）を直した。S 3 件（`CreateMutexW` を external で使う、2 つ目の setup の案内、待ちの直後の `AppMutex` はまれなので受け入れる）は入れた。レビュー役が「小さな追記で直る」としたので、ここで打ち切った。
+- 残る限界: レビューしたエージェントは会話そのものを見ておらず、Claude が並べたユーザーの決定だけを見た。Inno Setup の挙動はソースを読んで確かめたが、実機では確かめていない（計画の手での確認に回す）。GitHub の添付の `digest` の欄は実物で確かめていない。

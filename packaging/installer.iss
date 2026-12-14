@@ -45,7 +45,7 @@ UninstallAppRunningError=RO Market Trackerが動いているか、取得の途�
 [InstallDelete]
 ; Drop the previous version's dependencies so no stale DLL survives an upgrade.
 Type: filesandordirs; Name: "{app}\_internal"
-; Shortcuts under the app's old name (RO 相場トラッカー, before 0.1.0 was published).
+; Shortcuts under the app's old name (RO 相場トラッカー, before 1.0.0 was published).
 Type: files; Name: "{userprograms}\RO 相場トラッカー.lnk"
 Type: files; Name: "{userdesktop}\RO 相場トラッカー.lnk"
 

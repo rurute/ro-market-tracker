@@ -71,6 +71,7 @@ pywebview 6.2.1（WinForms）は、窓のアイコンを `ExtractIconW(exe)` で
 ## 確かめ方
 
 - 単体テスト（`python -m unittest`。手元と GitHub Actions）: `make_icon.py` が作る `.ico` に 6 つのサイズがすべて入る。16 px の絵が、格子に合わせて描いた絵と同じ（縮めた絵ではない）。
+  - GitHub Actions のテストの段（`.github/workflows/build-windows.yml` の「Tests (on Windows)」）は、今は PyYAML と tzdata しか入れない。Pillow を使うテストを動かすため、そこで `Pillow==13.0.0`（`requirements-windows.txt` と同じ固定）も入れる。
 - Windows で見て確かめる（Issue の終わりの条件）: exe（エクスプローラー）、タスクバー、窓、トレイ。トレイはライトとダークの両方のタスクバーで、拡大率 100% と 125% 以上の 1 つで見る。
 
 ## ライセンス

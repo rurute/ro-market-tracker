@@ -106,7 +106,7 @@ Expected: FAIL（`rotracker.mutexes` が無い、`unregister` が無い）
 
 - `WinMutexes.hold` は `CreateMutexW(None, False, name)`、`exists` は `OpenMutexW(0x00100000, False, name)` で handle が取れたら閉じて `True`。
 - `cli.main`: `fetch` は `is_frozen()` のときだけ `held_then_setup_absent(mutexes, FETCH)` を通し、`False` なら `log.info("setup is running; skip this fetch")` で 0。ジョブの後に `release`（`finally`）。
-- `unregister`: `is_frozen()` でなければ `APP_ONLY_MESSAGE` で 2。frozen なら `setup_logging` の後、`delete_task()` と `delete_run()` を**両方**試し（片方の例外で止めない）、無いものは何もしない（今の backend の `delete_*` が「無い」を成功として扱うかを確かめ、扱わなければ `task_command()` / `run_value()` が `None` のときは呼ばない）。どちらかが例外なら `log.error` して 1。mutex は取らない。`_backend` が無ければ `registrations.OsBackend()`。
+- `unregister`: 引数は取らない（`--log-dir` も無い）。今の `main` の共通の `setup_logging(args.log_dir, ...)` の前で分け、`is_frozen()` でなければ `APP_ONLY_MESSAGE` で 2。frozen なら `setup_logging(paths.log_dir, _today)` の後、`delete_task()` と `delete_run()` を**両方**試し（片方の例外で止めない）、無いものは何もしない（今の backend の `delete_*` が「無い」を成功として扱うかを確かめ、扱わなければ `task_command()` / `run_value()` が `None` のときは呼ばない）。どちらかが例外なら `log.error` して 1。mutex は取らない。`_backend` が無ければ `registrations.OsBackend()`。
 
 - [ ] **Step 4: 通ることを確かめる**
 
@@ -126,8 +126,8 @@ git commit -m "feat: fetch mutex, setup-mutex check and unregister subcommand (#
 
 **Files:**
 - Create: `rotracker/updater.py`
-- Modify: `rotracker/paths.py`（`AppPaths.updates_dir: Path` = `data_dir / "updates"`。開発も同じ式）
-- Test: `tests/test_updater.py`、`tests/test_paths.py`、`tests/test_cli.py` の `expected_paths`
+- Modify: `rotracker/paths.py`（`AppPaths` に **property** `updates_dir -> Path`（`self.data_dir / "updates"`）を足す。欄にはしない: `tests/test_appcore.py` などが `AppPaths(...)` を位置引数 5 個で作っているため）
+- Test: `tests/test_updater.py`、`tests/test_paths.py`
 
 **Interfaces:**
 - Produces（`rotracker/updater.py`）:
@@ -136,6 +136,8 @@ git commit -m "feat: fetch mutex, setup-mutex check and unregister subcommand (#
   - `setup_name(version: str) -> str` — `f"ROMarketTracker-setup-{version}.exe"`
   - `@dataclass(frozen=True) class Release`: `version: str`、`html_url: str`、`setup_url: str | None`、`sha256: str | None`（小文字の 16 進 64 文字）
   - `pick_release(body: object, current: str, allow_http: bool) -> Release | None` — 新しくなければ（壊れた形も）`None`。`html_url` が許されない形なら `None`。添付が無い／`digest` が `sha256:` で始まらない／`browser_download_url` が許されない形なら `setup_url`・`sha256` を `None` に。
+  - `update_source(env: Mapping[str, str]) -> tuple[str, bool]` — `(env[ENV_URL], True)` か `(DEFAULT_URL, False)`（空文字の `ROTRACKER_UPDATE_URL` は無いものとする）
+  - `url_allowed(url: object, allow_http: bool) -> bool` — `https://` で始まる文字列か、`allow_http` のとき `http://` も
   - `setup_args(silent: bool, relaunch: bool, log: Path) -> list[str]`（Global Constraints の引数。`/LOG=` は `f'/LOG={log}'` の一つの要素。引用符は `subprocess` に任せる）
 
 - [ ] **Step 1: 失敗するテストを書く**
@@ -152,6 +154,7 @@ def test_pick_release_newer_with_setup(self):
 def test_pick_release_same_or_older_is_none(self):  # "v0.1.0" / "v0.0.9" と current "0.1.0"
 def test_pick_release_without_digest_is_notify_only(self):  # digest 無し・別名の添付だけ → setup_url None
 def test_pick_release_rejects_http_unless_allowed(self):  # http の html_url → None; allow_http=True なら Release
+def test_update_source(self):  # {} → (DEFAULT_URL, False); {ENV_URL: "http://127.0.0.1:8000/latest.json"} → (その URL, True); {ENV_URL: ""} → (DEFAULT_URL, False)
 def test_pick_release_garbage(self):  # None, [], {"tag_name": 5}, {} → None
 def test_setup_args(self):
     self.assertEqual(setup_args(False, True, Path("L")),
@@ -162,7 +165,7 @@ def test_setup_args(self):
 `REL(tag, digest=None, name=None)` はテストの中の小さな関数で、GitHub の形（`tag_name`、`html_url`、`assets: [{name, browser_download_url, digest}]`）を作る。
 
 - [ ] **Step 2: 失敗を確かめる** — Run: `python3 -m unittest tests.test_updater -v` / Expected: FAIL（モジュールが無い）
-- [ ] **Step 3: 実装する**（上の Interfaces どおり。`paths.py` に `updates_dir` を足し、`tests/test_paths.py` と `tests/test_cli.py` の `expected_paths` も合わせる）
+- [ ] **Step 3: 実装する**（上の Interfaces どおり。`tests/test_paths.py` に `updates_dir` のテストを 1 つ足す）
 - [ ] **Step 4: 通ることを確かめる** — Run: `python3 -m unittest discover -s tests` / Expected: すべて OK
 - [ ] **Step 5: Commit** — `git commit -m "feat: parse GitHub releases and compare versions (#5)"`
 
@@ -194,17 +197,20 @@ def test_setup_args(self):
     def log_path(self) -> Path                    # log_dir / f"setup-{latest}.log"
     ```
   - `status()` の形: `{"available": True, "status": "idle"|"checking"|"downloading"|"ready"|"notify"|"error", "current": str, "latest": str|None, "percent": int|None, "release_url": str|None, "message": str|None}`。前の入れ替えの失敗があれば、`ready`・`notify` のときも `message` に失敗の文言を入れる。
-  - `http_get_json(url: str, current: str) -> object` と `http_download(url: str, dest: Path, progress) -> None` — 本物の HTTP（Global Constraints のヘッダー・30 秒。`download` は 64 KiB ずつ書き、`Content-Length` があれば合計を渡す）。テストでは使わない。
+  - `http_get_json(url: str, current: str) -> object` と `http_download(url: str, dest: Path, progress) -> None` — 本物の HTTP（`get_json` は Global Constraints のヘッダー・30 秒。`download` は `User-Agent` だけ付け（`Accept` は既定）、30 秒、64 KiB ずつ書き、`Content-Length` があれば合計を渡す）。テストでは使わない。
   - `install_kind(exe: Path) -> str` — 同じフォルダに `unins000.exe` があれば `"installed"`、無ければ `"zip"`。
 
 決まり（spec 3 から）:
-- 確認は排他（`threading.Lock` を non-blocking で取り、取れなければ何もしない）。`ready` の間は `check` は何もしない（手で押しても `ready` のまま）。
+- 確認は排他（`threading.Lock` を non-blocking で取り、取れなければ何もしない）。状態（status・latest・percent・message・release など）は別の `threading.Lock` で守る（HTTP のスレッドと更新の `JobLoop` のスレッドが読み書きする）。
+- `check()` は始めに同期で `status = "checking"`（`ready` でないとき）。`mark_checking() -> None` も同じことだけをする（Task 4 が使う）。`ready` の間は `check` は何もしない（手で押しても `ready` のまま）。
 - 自動の確認の失敗は `idle` のまま（ログだけ）、手の確認の失敗は `error` と `message`。新しい版が無ければ手のときだけ `message = "最新です"`。
 - `kind == "zip"` か `setup_url is None` なら `notify`。
 - ダウンロード: `updates_dir/<name>.part` に書く → SHA-256 → 合えば `os.replace` で `<name>` → `ready`。合わない・例外なら `.part` と `<name>` を消し、自動なら `idle`、手なら `error`。
 - 使い回し: `<name>` がすでにあれば計り直し、合えば取らずに `ready`、合わなければ消して取り直す。
 - `startup()`: `updates_dir` の `*.part` と、名前から読める版が `current` 以下の `ROMarketTracker-setup-*.exe` を消す（`OSError` は `log.warning` して続ける）。`attempt.json` が `pending: true` で `version > current` なら `failures += 1`、`pending: false` にして書き戻し、失敗の文言を出す状態にする。`version <= current` なら消す。壊れていれば消す。
 - `record_attempt`: 同じ版の前の `failures` を引き継ぐ（違う版なら 0）。
+- `cancel_attempt() -> None`: 直前の `record_attempt` を戻す（`pending: false`。setup を起動できなかったときに、次の起動で失敗に数えないため）。
+- `allow_http: bool` を属性として持つ（Task 4 の `url_allowed` で使う）。
 
 - [ ] **Step 1: 失敗するテストを書く**（`FakeNet`: `get_json` は渡した値を返すか例外、`download` は渡した bytes を書くか途中で例外。`tempfile` の `updates_dir`）
 
@@ -233,6 +239,8 @@ def test_attempt_failed_is_reported_and_counted(self):
 def test_attempt_succeeded_is_removed(self):         # current を 0.2.0 にして startup → attempt.json 無し
 def test_auto_install_stops_after_three_failures(self):  # 3 回 record_attempt+startup → auto_install_allowed() False、ready は出る
 def test_prepare_install_rechecks_hash(self):        # ready 後にファイルを書き換え → str が返り、ファイル無し、idle
+def test_cancel_attempt_not_counted(self):          # record_attempt → cancel_attempt → startup → failures 0、失敗の文言なし
+def test_check_sets_checking_synchronously(self):  # get_json の中で status()["status"] == "checking"
 def test_install_kind(self):                         # unins000.exe の有無
 ```
 
@@ -254,12 +262,14 @@ def test_install_kind(self):                         # unins000.exe の有無
 - Produces:
   - `AppController.__init__(..., updater: Updater | None = None, mutexes: Mutexes | None = None, launch: Callable[[Path, list[str]], None] | None = None)` — `launch(setup, args)` は app.py が渡す（親から切り離して起動。失敗は例外）。
   - `AppController.system_exit: bool`（Windows のサインアウト等で終わるとき app.py が立てる）
+  - `AppController._install_launched: bool` — setup を起動したら立てる（ロックの中で）。立っていれば `install_update` は `{"ok": False, "message": None}` を返して何もせず、`final_install` も何もしない（「再起動して更新」の後に終了時の入れ替えでもう 1 本起動しないように。二重押しも同じ）。
+  - `check_update() -> None` — `updater.mark_checking()` を同期で呼んでから、別スレッドで `updater.check(True)`（`/api/update/check` が返す状態が `checking` になり、画面の読み直しが始まるように）。
   - `startup()` で `updater.startup()` と、更新の `JobLoop(lambda: updater.check(False), first_delay=FIRST_DELAY, interval=INTERVAL)` の開始（`updater` があるときだけ。`shutdown()` で止める）。
-  - `install_update() -> dict` — `{"ok": bool, "message": str|None}`。順に: `mutexes.exists(FETCH)` なら `MSG_BUSY` で ok False → `prepare_install()` が文言なら ok False → `record_attempt(log)` → `launch(path, setup_args(False, True, log))`（例外なら「更新を始められませんでした: …」で ok False）→ `quit()`。
-  - `final_install() -> None` — `shutdown()` の**後**に app.py が呼ぶ。`updater` があり、`not system_exit`、`auto_install_allowed()`、`not mutexes.exists(FETCH)` のときだけ、`prepare_install()` → `record_attempt` → `launch(path, setup_args(True, False, log))`。例外はログだけ。
+  - `install_update() -> dict` — `{"ok": bool, "message": str|None}`。順に: `mutexes.exists(FETCH)` なら `MSG_BUSY` で ok False → `prepare_install()` が文言なら ok False → `record_attempt(log)` → `launch(path, setup_args(False, True, log))`（例外なら `cancel_attempt()` して「更新を始められませんでした: …」で ok False）→ `_install_launched = True` → `quit()`。
+  - `final_install() -> None` — `shutdown()` の**後**に app.py が呼ぶ。`updater` があり、`not system_exit`、`auto_install_allowed()`、`not mutexes.exists(FETCH)` のときだけ、`prepare_install()` → `record_attempt` → `launch(path, setup_args(True, False, log))`。`launch` の例外は `cancel_attempt()` してログだけ。
   - `AppHooks` に `update_status: Callable[[], dict] | None = None`、`update_check: Callable[[], None] | None = None`、`update_install: Callable[[], dict] | None = None`、`open_url: Callable[[str], None] | None = None` を足す（既定 `None`。今のテストと `serve_fixture.py` を壊さない）。
-  - server: `GET /api/update` → hooks か `update_status` が無ければ `{"available": False, "current": __version__}`。`POST /api/update/check`（`update_check` を**別スレッドで**呼び、すぐ `update_status()` を返す）、`POST /api/update/install`（`update_install()` の結果。ok なら 200、でなければ 409）、`POST /api/update/open-page`（今の `status()["release_url"]` を `open_url` に渡す。URL はクライアントから受け取らない）。POST は専用ヘッダー必須。無いときは 404（今の `/api/settings` の POST と同じ）。
-  - `open_url` は app.py で `os.startfile`。開く前に `https://` で始まるか（`ROTRACKER_UPDATE_URL` のときは `http://` も）を appcore で確かめる。
+  - server: `GET /api/update`（今の `GET /api/settings` と同じく専用ヘッダー必須）→ hooks か `update_status` が無ければ `{"available": False, "current": __version__}`。`POST /api/update/check`（`update_check`＝`check_update` を呼び、すぐ `update_status()` を返す）、`POST /api/update/install`（`update_install()` の結果。ok なら 200、でなければ 409）、`POST /api/update/open-page`（今の `status()["release_url"]` を `open_url` に渡す。URL はクライアントから受け取らない）。POST は専用ヘッダー必須。無いときは 404（今の `/api/settings` の POST と同じ）。
+  - `open_url` は app.py で `os.startfile`。開く前に appcore で `url_allowed(url, updater.allow_http)` を確かめる。
 
 - [ ] **Step 1: 失敗するテストを書く**
 
@@ -270,6 +280,10 @@ def test_install_update_launches_with_relaunch_then_quits(self):
     launch.assert_called_once_with(SETUP, setup_args(False, True, LOG))
     self.assertTrue(c.quitting); self.assertIn("destroy", window.calls)
     self.assertEqual(updater.calls[:2], ["prepare_install", "record_attempt"])
+def test_no_final_install_after_install_update(self):  # install_update → final_install → launch は 1 回だけ
+def test_install_update_twice_launches_once(self):     # 2 回目は ok False、launch 1 回
+def test_launch_error_cancels_attempt(self):           # launch が OSError → updater.calls に "cancel_attempt"
+def test_check_update_marks_checking_before_thread(self):
 def test_install_update_refused_while_fetching(self):   # FakeMutexes(present={FETCH}) → MSG_BUSY、launch 呼ばれない、record されない
 def test_install_update_launch_error_keeps_running(self):  # launch が OSError → ok False、quitting False
 def test_install_update_prepare_failure(self):           # prepare が文言 → ok False、launch 無し
@@ -284,7 +298,7 @@ def test_open_url_rejects_non_https(self):
 ```python
 def test_update_unavailable_without_hooks(self):   # GET /api/update → {"available": False, "current": __version__}
 def test_update_status_passthrough(self):
-def test_update_post_requires_header(self):        # 3 つの POST とも ヘッダー無しで 403
+def test_update_requires_header(self):             # GET と 3 つの POST とも ヘッダー無しで 403
 def test_update_install_conflict(self):            # ok False → 409 と message
 def test_open_page_uses_status_url(self):          # open_url が status の release_url で呼ばれる。body の url は無視
 ```
@@ -356,26 +370,26 @@ Expected: 各状態が文言どおりに出る。`--mode` 無しではヘッダ�
   - `[Languages]`: `Name: "ja"; MessagesFile: "compiler:Languages\Japanese.isl"`。
   - `[Messages]`: `SetupAppRunningError` と `UninstallAppRunningError` を Global Constraints の文言に。
   - `[InstallDelete]`: `Type: filesandordirs; Name: "{app}\_internal"`。
-  - `[Files]`: `{#SourceDir}\*` を `{app}` へ（`recursesubdirs`）。
+  - `[Files]`: `{#SourceDir}\*` を `{app}` へ（`recursesubdirs ignoreversion`）。
   - `[Icons]`: スタートメニュー（`{userprograms}`）とデスクトップ（`{userdesktop}`）に「RO 相場トラッカー」。
   - `[Run]`: `Filename: "{app}\ROMarketTracker.exe"; Description: "ROMarketTracker を開く"; Flags: postinstall nowait; Check: ShouldLaunch`。
   - `[UninstallRun]`: `Filename: "{app}\ROMarketTracker.exe"; Parameters: "unregister"; Flags: runhidden waituntilterminated; RunOnceId: "Unregister"`。
   - `[Code]`:
     - `CreateMutexW` / `CloseHandle` / `OpenMutexW` を `external '...@kernel32.dll stdcall'` で宣言。
-    - `InitializeSetup`: `CreateMutexW(0, False, 'Local\ROMarketTrackerSetup')`。`DLLGetLastError = 183` なら（黙っての実行でなければ「更新の途中です。少し待ってからもう一度開いてください」を出し）False。その後、`Local\ROMarketTracker` と `Local\ROMarketTrackerFetch` が `OpenMutexW` で開けなくなるまで 500 ms ごと、最大 60 秒待つ。時間切れなら `Log` に書いて False。
+    - `InitializeSetup`: `CreateMutexW(0, False, 'Local\ROMarketTrackerSetup')`。`DLLGetLastError = 183` なら（黙っての実行でなければ「更新の途中です。少し待ってからもう一度開いてください」を出し）False。その後、**`WizardSilent` のときだけ**、`Local\ROMarketTracker` と `Local\ROMarketTrackerFetch` が `OpenMutexW` で開けなくなるまで 500 ms ごと、最大 60 秒待つ。時間切れなら `Log` に書いて False。画面ありのときは待たない（その後の `AppMutex` が「動いています」を出す。spec 1）。
     - `CurStepChanged(ssPostInstall)`: setup の mutex を `CloseHandle`、`Succeeded := True`。
     - `ShouldLaunch: Boolean` = `(not WizardSilent) or Relaunch`（`Relaunch` は `ExpandConstant('{param:RELAUNCH|0}') = '1'`）。
-    - `DeinitializeSetup`: mutex がまだ開いていれば閉じる。`(not Succeeded) and Relaunch` で、`{app}\ROMarketTracker.exe` があれば `Exec(..., '', '', SW_SHOWNORMAL, ewNoWait, ...)`。
+    - `DeinitializeSetup`: mutex がまだ開いていれば閉じる。`(not Succeeded) and Relaunch` で、`ExpandConstant('{localappdata}\Programs\ROMarketTracker\ROMarketTracker.exe')`（入れ先は固定。`#define AppDir` で `DefaultDirName` と共有する。`InitializeSetup` が False のときはウィザードが無く `{app}` を展開できないため）があれば `Exec(..., '', '', SW_SHOWNORMAL, ewNoWait, ...)`。
     - `CurUninstallStepChanged(usPostUninstall)`: `DelTree(ExpandConstant('{localappdata}\ROMarketTracker\updates'), True, True, True)`。`not UninstallSilent` なら Global Constraints の問いを `MsgBox(..., mbConfirmation, MB_YESNO or MB_DEFBUTTON2)`、「はい」で `{localappdata}\ROMarketTracker` を `DelTree`。
-- [ ] **Step 2: `build-windows.ps1` に段を足す**（zip の後）: 引数 `-Iscc ''`。空なら `${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe` → `$env:ProgramFiles\Inno Setup 6\ISCC.exe` の順に探し、無ければ throw。`& $Iscc "/DAppVersion=$Version" "/DSourceDir=$App" "/O$(Join-Path $Work 'dist')" packaging\installer.iss`。`packaging\icon.ico` は `.iss` からの相対で読む。出力の `ROMarketTracker-setup-$Version.exe` を zip と同じく `$Repo\dist\` へコピーして大きさを表示。
+- [ ] **Step 2: `build-windows.ps1` に段を足す**（zip の後）: 引数 `-Iscc ''`。空なら `${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe` → `$env:ProgramFiles\Inno Setup 6\ISCC.exe` の順に探し、無ければ throw。`& $Iscc "/DAppVersion=$Version" "/DSourceDir=$App" "/O$(Join-Path $Work 'dist')" packaging\installer.iss; Check-Exit 'ISCC'`。`packaging\icon.ico` は `.iss` からの相対で読む。出力の `ROMarketTracker-setup-$Version.exe` を zip と同じく `$Repo\dist\` へコピーして大きさを表示。
 - [ ] **Step 3: ワークフロー**
-  - Build の前に「Inno Setup」の段: `ISCC.exe` が上の場所に無ければ `choco install innosetup --version 6.7.1 -y --no-progress`。
+  - Build の前に「Inno Setup」の段: `ISCC.exe` が上の場所に無ければ `choco install innosetup -y --no-progress --version <固定の版>`（版は実装のときに `choco search innosetup --exact --all-versions` で chocolatey にあるものを確かめて決める。runner には 6.7.1 が入っているので、ふだんはこの段は何もしない）。
   - `upload-artifact` の `path` を `dist/ROMarketTracker-*.zip` と `dist/ROMarketTracker-setup-*.exe` の 2 行に（名前は `ROMarketTracker-build`）。
   - GitHub Release の段: `$setup` も取り、`gh release create $tag $setup $zip ...`、既にあれば `gh release upload $tag $setup $zip --clobber`。
 - [ ] **Step 4: 案内を書き直す**
   - `release-notes.md`: setup を勧める（入れ方、SmartScreen の「詳細情報」→「実行」、以後は自動で更新）。zip は「入れずに使いたい人向け（新しい版は知らせるだけで、自動では入れ替えない）」。
   - `はじめに.txt`（zip に入るもの）と README の「Windows アプリとして使う」: setup で入れる手順、アンインストール（Windows の「アプリ」から。データを消すか聞かれる）、更新（ヘッダーの「再起動して更新」、閉じたときにも入れ替わる）、zip から setup に移る手順（spec 7）、「困ったとき: 起動しなくなったら Release のページから setup を入れ直す（データは残る）」。README のビルドの節に setup と `ROTRACKER_UPDATE_URL` を足す。
-  - `docs/windows-manual-checks.md` に「インストーラと更新（#5）」の節: 準備は `--update` 用の偽の Release（`python -m http.server` で `latest.json` と setup を出し、`ROTRACKER_UPDATE_URL=http://127.0.0.1:8000/latest.json` で起動。`digest` は `certutil -hashfile <setup> SHA256` から書く）。項目: 新しく入れる（管理者を聞かれない、ショートカット 2 つ、最後に開く）／上書きで入れる（データとモードがそのまま、`_internal` が新しい）／アプリを開いたまま画面ありで setup → 文言どおりの「動いています」／「再起動して更新」→ 進み具合の窓 → 新しい版で開き直す（⚙ の版）／ready のまま窓を閉じる・トレイの「終了」→ 次の起動が新しい版／ready のままサインアウト → 入れ替わらない／タスクスケジューラの取得の途中に「再起動して更新」→「取得の途中です…」／setup の最中にアプリを手で開く →「更新しています…」／setup を 2 つ開く →「更新の途中です…」／偽の Release の setup を壊す（digest 違い）→ ready にならない／入れ替えを失敗させる（setup の待ちの間にアプリを起こし続ける等）→ 古い版で開き直し、次の起動で失敗の表示／アンインストール（タスクスケジューラのモードで）→ `schtasks /Query` と `reg query` に何も無い、データを消すかの問い（いいえ → 残る、`updates` は消える）／zip のアプリ → 「新しい版…［ダウンロードのページを開く］」でブラウザが開く／SmartScreen の出方を書き留める（setup を初めて開くとき、自動更新のとき）。
+  - `docs/windows-manual-checks.md` に「インストーラと更新（#5）」の節: 準備は `--update` 用の偽の Release（`python -m http.server` で `latest.json` と setup を出し、`ROTRACKER_UPDATE_URL=http://127.0.0.1:8000/latest.json` で起動。`digest` は `certutil -hashfile <setup> SHA256` から書く）。項目: 新しく入れる（管理者を聞かれない、ショートカット 2 つ、最後に開く）／上書きで入れる（データとモードがそのまま、`_internal` が新しい）／アプリを開いたまま画面ありで setup → 文言どおりの「動いています」／「再起動して更新」→ 進み具合の窓 → 新しい版で開き直す（⚙ の版）／ready のまま窓を閉じる・トレイの「終了」→ 次の起動が新しい版／ready のままサインアウト → 入れ替わらない／タスクスケジューラの取得の途中に「再起動して更新」→「取得の途中です…」／setup の最中にアプリを手で開く →「更新しています…」／setup を 2 つ開く →「更新の途中です…」／偽の Release の setup を壊す（digest 違い）→ ready にならない／入れ替えを失敗させる（setup の待ちの間にアプリを起こし続ける等）→ 古い版で開き直し、次の起動で失敗の表示／入れ替えの待ちの時間切れ（`InitializeSetup` が False）でも `DeinitializeSetup` が古い版を開き直すこと／アンインストール（タスクスケジューラのモードで）→ `schtasks /Query` と `reg query` に何も無い、データを消すかの問い（いいえ → 残る、`updates` は消える）／zip のアプリ → 「新しい版…［ダウンロードのページを開く］」でブラウザが開く／SmartScreen の出方を書き留める（setup を初めて開くとき、自動更新のとき）。
 - [ ] **Step 5: Windows でビルドを通す**
 
 Run: `git push -u origin feat/installer` の後、`gh workflow run build-windows.yml --ref feat/installer`、`gh run watch`。
@@ -384,3 +398,9 @@ Expected: テストとビルドが通り、成果物 `ROMarketTracker-build` に
 - [ ] **Step 6: Commit**（Step 5 の前に）— `git commit -m "feat: Inno Setup installer, build and release of the setup (#5)"`
 
 - [ ] **Step 7: Windows での手の確認**（ユーザーと）: `docs/windows-manual-checks.md` の「インストーラと更新」を通し、結果を PR の説明に書く。
+
+---
+
+## レビューの記録
+
+- 1 回目（HEAD 8ac66a0、新しく起動した別の Claude のエージェント）: CHANGES_REQUESTED。D 3 件を直した: 「再起動して更新」の後に終了時の入れ替えでもう 1 本 setup が起動する（`_install_launched`）、`InitializeSetup` が False のとき `DeinitializeSetup` で `{app}` を展開できない（固定の入れ先を使う）、画面ありの実行でも 60 秒待つ（`WizardSilent` のときだけ待つ）。S 13 件のうち 11 件を入れた（`AppPaths` の property、`unregister` のログの場所、`url_allowed` と `update_source`、`checking` を同期で立てる、状態の lock、ダウンロードの `Accept`、`ignoreversion`、`Check-Exit 'ISCC'`、choco の版は実装時に確かめる、`launch` の失敗で `cancel_attempt`、`GET /api/update` のヘッダー（今の `GET /api/settings` が専用ヘッダー必須なので、それに合わせて必須にした））。入れなかったもの: 起動の直後に閉じたときの入れ替え（spec の範囲外。次の起動の 1 分後に `ready` になる）。H は無し。

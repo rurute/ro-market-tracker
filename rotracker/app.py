@@ -8,6 +8,7 @@ from __future__ import annotations
 import ctypes
 import logging
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -15,21 +16,25 @@ import urllib.request
 from ctypes import wintypes
 from pathlib import Path
 
-from . import jobs
+from . import __version__, jobs
 from .api import http_get
 from .appcore import AppController, launched_from_temp, notify_existing, read_app_json, write_app_json
 from .fetch import now_jst
 from .jobloop import JobLoop
 from .logsetup import capture_app_logs
+from .mutexes import APP, SETUP, WinMutexes
 from .paths import AppPaths
 from .registrations import OsBackend
 from .server import make_server
 from .settings import SettingsStore
+from .updater import (
+    MSG_UPDATING_APP, Updater, http_download, http_get_json, install_kind, update_source,
+)
 
 log = logging.getLogger("rotracker")
 
 TITLE = "RO 相場トラッカー"
-MUTEX_NAME = "Local\\ROMarketTracker"
+MUTEX_NAME = APP
 TRAY_NAME = "ROMarketTracker"
 ERROR_ALREADY_EXISTS = 183
 
@@ -62,6 +67,7 @@ _kernel32.GetLongPathNameW.argtypes = (wintypes.LPCWSTR, wintypes.LPWSTR, wintyp
 _kernel32.GetLongPathNameW.restype = wintypes.DWORD
 
 SM_CXSMICON, SM_CYSMICON = 49, 50
+SM_SHUTTINGDOWN = 0x2000
 IMAGE_ICON = 1
 LR_LOADFROMFILE = 0x10
 
@@ -215,6 +221,24 @@ def _icon_image():
     return Image.open(_icon_path())
 
 
+# setup must outlive the app (it waits for the app's mutex to go away, then replaces the files):
+# its own process group, no console, and out of any job the app runs in (a job may kill its
+# processes when the app exits).
+_DETACHED = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+_BREAKAWAY = subprocess.CREATE_BREAKAWAY_FROM_JOB
+
+
+def _launch_setup(setup: Path, args: list[str]) -> None:
+    """appcore launch hook. Raises OSError when setup cannot start (appcore reports it)."""
+    cmd = [str(setup), *args]
+    try:
+        subprocess.Popen(cmd, creationflags=_DETACHED | _BREAKAWAY, close_fds=True)
+    except OSError:
+        # The job the app runs in does not allow breakaway: start setup inside it instead.
+        log.warning("update: cannot start setup outside the job; retrying inside it", exc_info=True)
+        subprocess.Popen(cmd, creationflags=_DETACHED, close_fds=True)
+
+
 def _small_icon_handle() -> int | None:
     """HICON of icon.ico at the small-icon size (16 px at 100%, 20 at 125%, 24 at 150%), so Windows
     picks the frame drawn for that size. None on failure (logged); the caller then falls back."""
@@ -252,6 +276,12 @@ def run(minimized: bool, paths: AppPaths) -> int:
         if not mutex:
             log.warning("CreateMutexW failed (error %d); continuing without single-instance lock",
                         ctypes.get_last_error())
+        # Checked after taking the app mutex, so a setup starting now either sees ours or was
+        # already seen here. setup is replacing the files: do not start on top of it.
+        mutexes = WinMutexes()
+        if mutexes.exists(SETUP):
+            _message(MSG_UPDATING_APP, MB_ICONINFORMATION)
+            return 1
 
         import pystray
         import webview
@@ -287,9 +317,18 @@ def run(minimized: bool, paths: AppPaths) -> int:
             )
             return _TrayPort(TrayIcon(TRAY_NAME, _icon_image(), TITLE, menu))
 
+        url, allow_http = update_source(os.environ)
+        updater = Updater(
+            current=__version__, kind=install_kind(Path(sys.executable)),
+            updates_dir=paths.updates_dir, log_dir=paths.log_dir, url=url, allow_http=allow_http,
+            get_json=lambda u: http_get_json(u, __version__), download=http_download, now=now_jst,
+        )
         controller = AppController(
             paths, store, OsBackend(), exe=sys.executable, loop=loop,
             make_tray=make_tray, open_dir=os.startfile,
+            # mutexes is required for the updates: without it the "fetch running" guard is skipped.
+            updater=updater, mutexes=mutexes, launch=_launch_setup,
+            open_url=os.startfile,  # appcore turns an OSError into "not opened"
         )
         show = controller.startup(minimized)
 
@@ -335,6 +374,7 @@ def run(minimized: bool, paths: AppPaths) -> int:
             reasons = (WinForms.CloseReason.WindowsShutDown, WinForms.CloseReason.TaskManagerClosing)
             if args.CloseReason in reasons:
                 controller.quitting = True
+                controller.system_exit = True  # no install on exit: Windows is ending the session
                 args.Cancel = False
 
         def on_before_show(window):
@@ -381,5 +421,18 @@ def run(minimized: bool, paths: AppPaths) -> int:
         if server is not None:
             server.shutdown()
             server.server_close()
+        if controller is not None:
+            # After the loops and the server stopped (nothing fetches or clicks "update" any more)
+            # and before the app mutex closes: setup waits for that mutex to go away, so starting it
+            # first is safe. Never raises.
+            # on_form_closing sees a session end only when the window is closed by it (not when the
+            # loop ends some other way): ask Windows directly too. Setup started while the session
+            # ends would be killed halfway.
+            try:
+                if _user32.GetSystemMetrics(SM_SHUTTINGDOWN):
+                    controller.system_exit = True
+            except Exception:
+                log.exception("cannot read SM_SHUTTINGDOWN")
+            controller.final_install()
         if mutex:
             _kernel32.CloseHandle(mutex)

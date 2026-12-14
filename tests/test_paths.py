@@ -22,6 +22,11 @@ class PathsTest(unittest.TestCase):
         self.assertEqual(p.settings, Path("data/settings.json"))
         self.assertEqual(p.app_json, Path("data/app.json"))
 
+    def test_updates_dir_is_property_under_data_dir(self):
+        p = app_paths(True, {"LOCALAPPDATA": "C:/X"})
+        self.assertEqual(p.updates_dir, Path("C:/X/ROMarketTracker/updates"))
+        self.assertEqual(app_paths(False, {}).updates_dir, Path("data/updates"))
+
 
 if __name__ == "__main__":
     unittest.main()

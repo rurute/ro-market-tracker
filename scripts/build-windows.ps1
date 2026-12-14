@@ -1,10 +1,13 @@
-﻿# Build dist\ROMarketTracker-<version>.zip. Run on Windows. Normally run by GitHub Actions
-# (.github/workflows/build-windows.yml); locally it needs Python 3.12 as `py -3.12`.
+﻿# Build dist\ROMarketTracker-<version>.zip and dist\ROMarketTracker-setup-<version>.exe. Run on Windows.
+# Normally run by GitHub Actions (.github/workflows/build-windows.yml); locally it needs Python 3.12
+# as `py -3.12` and Inno Setup 6.
 #   WSL:  powershell.exe -ExecutionPolicy Bypass -File scripts/build-windows.ps1
 # Save this file as UTF-8 with BOM (Windows PowerShell 5.1 reads BOM-less files as cp932).
 param(
     # Python 3.12 used to create the build venv. CI passes setup-python's python.exe.
-    [string]$PythonExe = ''
+    [string]$PythonExe = '',
+    # Inno Setup 6 ISCC.exe. Empty: look in the standard install folders.
+    [string]$Iscc = ''
 )
 $ErrorActionPreference = 'Stop'
 
@@ -50,8 +53,22 @@ $Zip = Join-Path $Work "dist\ROMarketTracker-$Version.zip"
 # zipfile writes UTF-8 entry names; Compress-Archive (PS 5.1) would use the system code page.
 & $Py packaging\make_zip.py $App $Zip; Check-Exit 'make_zip.py'
 
-# 7. Copy the zip back into the repository's dist\
+# 7. Installer (Inno Setup). packaging\installer.iss reads icon.ico relative to itself.
+if (-not $Iscc) {
+    foreach ($c in "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") {
+        if (Test-Path $c) { $Iscc = $c; break }
+    }
+    if (-not $Iscc) { throw 'ISCC.exe (Inno Setup 6) not found; pass -Iscc <path>' }
+}
+& $Iscc "/DAppVersion=$Version" "/DSourceDir=$App" "/O$(Join-Path $Work 'dist')" packaging\installer.iss
+Check-Exit 'ISCC'
+$Setup = Join-Path $Work "dist\ROMarketTracker-setup-$Version.exe"
+if (-not (Test-Path $Setup)) { throw "missing ISCC output: $Setup" }
+
+# 8. Copy the zip and the setup back into the repository's dist\
 $Out = Join-Path $Repo 'dist'
 New-Item -ItemType Directory -Force $Out | Out-Null
-Copy-Item $Zip $Out -Force
-Write-Host ("Built: " + (Join-Path $Out (Split-Path $Zip -Leaf)) + "  (" + [math]::Round((Get-Item $Zip).Length / 1MB, 1) + " MB)")
+foreach ($f in $Zip, $Setup) {
+    Copy-Item $f $Out -Force
+    Write-Host ("Built: " + (Join-Path $Out (Split-Path $f -Leaf)) + "  (" + [math]::Round((Get-Item $f).Length / 1MB, 1) + " MB)")
+}

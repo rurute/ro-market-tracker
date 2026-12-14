@@ -1,7 +1,7 @@
 """Serve the dashboard against a temporary DB and a fake official site, for browser checks.
 
 Run: python3 tests/browser/serve_fixture.py --port 8799 [--all-paused] [--delay SECONDS]
-    [--mode tray|scheduler|manual [--fail-switch]]
+    [--mode tray|scheduler|manual [--fail-switch] [--update ready|ready-failed|notify|downloading|error|uptodate]]
 """
 import argparse
 import sys
@@ -59,7 +59,7 @@ def seed(db_path, all_paused, overdue=False):
                              [(PAUSED_AT, i) for i in paused])
 
 
-def fake_hooks(mode, fail_switch):
+def fake_hooks(mode, fail_switch, update=None):
     """AppHooks that remember the settings in memory, for browser checks."""
     state = {"mode": mode, "autostart": False}
 
@@ -75,6 +75,28 @@ def fake_hooks(mode, fail_switch):
         set_settings=set_settings,
         show=lambda: None,
         open_data_dir=lambda: print("open-data-dir requested", flush=True),
+        **(fake_update(update) if update else {}),
+    )
+
+
+def fake_update(kind):
+    """update_* hooks for a fixed state, for browser checks."""
+    base = {"available": True, "current": "0.1.0", "latest": "0.2.0", "percent": 0,
+            "release_url": "https://example.invalid/r", "message": None}
+    states = {
+        "ready": {"status": "ready"},
+        "ready-failed": {"status": "ready", "message": "v0.2.0 に更新できませんでした。ログ: C:\\logs\\setup-0.2.0.log"},
+        "notify": {"status": "notify"},
+        "downloading": {"status": "downloading", "percent": 42},
+        "error": {"status": "error", "message": "確認できませんでした: timed out"},
+        "uptodate": {"status": "idle", "message": "最新です"},
+    }
+    status = {**base, **states[kind]}
+    return dict(
+        update_status=lambda: dict(status),
+        update_check=lambda: print("update-check requested", flush=True),
+        update_install=lambda: {"ok": False, "message": "取得の途中です。終わってから押してください"},
+        open_url=lambda url: print(f"open-url requested: {url}", flush=True) or True,
     )
 
 
@@ -86,13 +108,17 @@ def main():
     p.add_argument("--overdue", action="store_true", help="make the first item overdue")
     p.add_argument("--mode", choices=["tray", "scheduler", "manual"], help="attach fake app hooks in this mode")
     p.add_argument("--fail-switch", action="store_true", help="with --mode: every settings change fails")
+    p.add_argument("--update", choices=["ready", "ready-failed", "notify", "downloading", "error", "uptodate"],
+                   help="with --mode: fake update state")
     args = p.parse_args()
+    if args.update and not args.mode:
+        p.error("--update requires --mode")
     with tempfile.TemporaryDirectory() as tmp:
         db_path = Path(tmp) / "market.db"
         seed(db_path, args.all_paused, args.overdue)
         server = make_server(db_path, args.port, get=SlowGet(args.delay), now=lambda: NOW,
                              slot_kwargs={"gap": 0},
-                             hooks=fake_hooks(args.mode, args.fail_switch) if args.mode else None)
+                             hooks=fake_hooks(args.mode, args.fail_switch, args.update) if args.mode else None)
         print(f"serving http://localhost:{args.port}/ (db {db_path})", flush=True)
         try:
             server.serve_forever()

@@ -27,6 +27,8 @@ button { font: inherit; color: inherit; }
 .seg button:first-child { border-radius: 8px 0 0 8px; } .seg button:last-child { border-radius: 0 8px 8px 0; border-left: none; }
 .seg button.on { background: var(--fg); color: var(--bg); border-color: var(--fg); font-weight: 600; }
 .state { font-size: 15px; font-weight: 600; }
+.state.upd { color: var(--accent); }
+.state .upd-btn { margin-left: 10px; padding: 2px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: inherit; font: inherit; font-weight: 400; cursor: pointer; }
 .state.ok { color: var(--up); } .state.warn { color: var(--warn); } .state.err { color: var(--err); }
 /* search */
 .search { position: relative; display: inline-flex; gap: 4px; margin: 0; }
@@ -113,4 +115,6 @@ button { font: inherit; color: inherit; }
 #settings .opt span span { margin-left: 10px; font-size: 14px; }
 #settings .srow { display: flex; align-items: center; gap: 16px; }
 #settings .btn { padding: 4px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: inherit; cursor: pointer; }
+#settings .urow { flex-wrap: wrap; gap: 8px 12px; margin-top: 6px; }
+#settings .btn:disabled { opacity: .5; cursor: default; }
 #settings .sver { font-size: 14px; }

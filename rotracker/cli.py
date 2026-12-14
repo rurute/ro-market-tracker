@@ -15,7 +15,9 @@ from rotracker.fetch import now_jst
 from rotracker.items import import_config_if_empty
 from rotracker.jobs import run_job_logged
 from rotracker.logsetup import setup_logging
+from rotracker.mutexes import FETCH, Mutexes, WinMutexes, held_then_setup_absent
 from rotracker.paths import AppPaths, app_paths, is_frozen
+from rotracker.registrations import Backend, OsBackend, RegistrationError
 from rotracker.server import make_server
 
 log = logging.getLogger("rotracker")
@@ -38,6 +40,7 @@ def _parser(paths: AppPaths | None = None) -> argparse.ArgumentParser:
     s.add_argument("--config", type=Path, default=Path("config.yaml"))
     s.add_argument("--db", type=Path, default=paths.db)
     s.add_argument("--log-dir", type=Path, default=paths.log_dir)
+    sub.add_parser("unregister", help="remove the scheduled task and startup entry (used by the uninstaller)")
     s = sub.add_parser("serve")
     s.add_argument("--port", type=int, default=8765)
     s.add_argument("--db", type=Path, default=paths.db)
@@ -61,7 +64,22 @@ def _import_config(conn, config_path: Path, now: str) -> bool:
     return True
 
 
-def _cmd_fetch(args, get, sleep, now, slot_kwargs) -> int:
+def _cmd_fetch(args, get, sleep, now, slot_kwargs, mutexes: Mutexes | None = None) -> int:
+    if is_frozen():
+        # Hold the fetch mutex first, then yield to a running setup (see held_then_setup_absent).
+        mutexes = mutexes or WinMutexes()
+        handle = held_then_setup_absent(mutexes, FETCH)
+        if handle is False:
+            log.info("setup is running; skip this fetch")
+            return 0
+        try:
+            return _fetch(args, get, sleep, now, slot_kwargs)
+        finally:
+            mutexes.release(handle)
+    return _fetch(args, get, sleep, now, slot_kwargs)
+
+
+def _fetch(args, get, sleep, now, slot_kwargs) -> int:
     run_start = now()  # one clock reading: import time and job start (card prices are valued as of it)
     if not is_frozen():  # the .exe never reads config.yaml (and does not bundle PyYAML)
         conn = connect(args.db)
@@ -92,8 +110,27 @@ def _cmd_serve(args, get, sleep, now, slot_kwargs) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None, *, _get=None, _sleep=None, _now=None, _slot_kwargs=None) -> int:
-    """Entry point. `_get` / `_sleep` / `_now` are test hooks replacing HTTP, waiting and the clock."""
+def _cmd_unregister(paths: AppPaths, backend: Backend | None) -> int:
+    """Remove both registrations; always try both, and leave settings.json alone."""
+    if not is_frozen():
+        print(APP_ONLY_MESSAGE, file=sys.stderr)
+        return 2
+    setup_logging(paths.log_dir, _today)
+    backend = backend or OsBackend()
+    failed = False
+    for what, delete in (("task", backend.delete_task), ("run value", backend.delete_run)):
+        try:
+            delete()  # a missing registration is not an error for either backend
+        except (RegistrationError, OSError) as e:
+            log.error("could not remove the %s: %s", what, e)
+            failed = True
+    return 1 if failed else 0
+
+
+def main(argv: list[str] | None = None, *, _get=None, _sleep=None, _now=None, _slot_kwargs=None,
+         _mutexes: Mutexes | None = None, _backend: Backend | None = None) -> int:
+    """Entry point. `_get` / `_sleep` / `_now` are test hooks replacing HTTP, waiting and the clock;
+    `_mutexes` / `_backend` replace the Windows mutexes and the task / Run registrations."""
     paths = app_paths()
     args = _parser(paths).parse_args(argv)
     if args.command is None:
@@ -106,6 +143,10 @@ def main(argv: list[str] | None = None, *, _get=None, _sleep=None, _now=None, _s
         from rotracker.app import run  # Windows only; imports pywebview / pystray
 
         return run(args.minimized, paths)
+    if args.command == "unregister":
+        return _cmd_unregister(paths, _backend)
     setup_logging(args.log_dir, _today)
-    cmd = _cmd_serve if args.command == "serve" else _cmd_fetch
-    return cmd(args, _get or http_get, _sleep or time.sleep, _now or now_jst, _slot_kwargs)
+    get, sleep, now = _get or http_get, _sleep or time.sleep, _now or now_jst
+    if args.command == "serve":
+        return _cmd_serve(args, get, sleep, now, _slot_kwargs)
+    return _cmd_fetch(args, get, sleep, now, _slot_kwargs, _mutexes)

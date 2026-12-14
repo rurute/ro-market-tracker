@@ -46,6 +46,11 @@ class AppHooks:
     set_settings: Callable[[str, bool], dict]
     show: Callable[[], None]
     open_data_dir: Callable[[], None]
+    # Updates; None when updating is not available (e.g. no updater).
+    update_status: Callable[[], dict] | None = None
+    update_check: Callable[[], None] | None = None
+    update_install: Callable[[], dict] | None = None
+    open_url: Callable[[str], None] | None = None  # returns False when the URL was refused
 
 
 class _HTTPError(Exception):
@@ -137,6 +142,13 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(200, {"available": False, "version": rotracker.__version__})
             else:
                 self._json(200, {"available": True, "version": rotracker.__version__, **hooks.get_settings()})
+        elif path == "/api/update":
+            self._require_tracker_header()
+            status = self._update_hook("update_status", required=False)
+            if status is None:
+                self._json(200, {"available": False, "current": rotracker.__version__})
+            else:
+                self._json(200, status())
         elif path == "/api/search":
             self._require_tracker_header()
             self._search()
@@ -161,6 +173,10 @@ class _Handler(BaseHTTPRequestHandler):
             if hooks is not None:
                 (hooks.show if path == "/api/app/show" else hooks.open_data_dir)()
             self._json(200, {"available": hooks is not None})
+            return
+        if path in ("/api/update/check", "/api/update/install", "/api/update/open-page"):
+            self._require_tracker_header()
+            self._update_post(path)
             return
         m = _ITEM_ACTION.match(path)
         if m is None:
@@ -188,6 +204,28 @@ class _Handler(BaseHTTPRequestHandler):
     def _fetch_mode(self) -> str | None:
         hooks = self.server.hooks
         return hooks.fetch_mode() if hooks is not None else None
+
+    def _update_hook(self, name: str, required: bool = True):
+        hooks = self.server.hooks
+        hook = getattr(hooks, name, None) if hooks is not None else None
+        if hook is None and required:
+            raise _HTTPError(404, "not found")
+        return hook
+
+    def _update_post(self, path: str) -> None:
+        if path == "/api/update/check":
+            check, status = self._update_hook("update_check"), self._update_hook("update_status")
+            check()
+            self._json(200, status())
+        elif path == "/api/update/install":
+            result = self._update_hook("update_install")()
+            self._json(200 if result.get("ok") else 409, result)
+        else:
+            # The URL comes only from our own status, never from the request.
+            status, open_url = self._update_hook("update_status"), self._update_hook("open_url")
+            url = status().get("release_url")
+            ok = bool(url) and open_url(url) is not False
+            self._json(200, {"ok": ok})
 
     def _set_settings(self) -> None:
         body = self._json_body()

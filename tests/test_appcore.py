@@ -2,13 +2,16 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from rotracker.appcore import (
     AppController, launched_from_temp, notify_existing, read_app_json, write_app_json,
 )
+from rotracker.mutexes import FETCH, FakeMutexes
 from rotracker.paths import AppPaths
 from rotracker.registrations import FakeBackend
 from rotracker.settings import Settings, SettingsStore
+from rotracker.updater import MSG_BUSY, MSG_LAUNCH_FAILED, setup_args
 
 EXE = r"C:\Apps\ROMarketTracker\ROMarketTracker.exe"
 
@@ -234,6 +237,286 @@ class CloseTests(Base):
         c.hooks().show()
         c.quit()
         self.assertTrue(c.quitting)
+
+
+SETUP = Path("updates") / "ROMarketTracker-setup-9.9.9.exe"
+LOG = Path("logs") / "setup-9.9.9.log"
+
+
+class FakeUpdater:
+    def __init__(self, prepare=SETUP, allowed=True, release_url="https://example.com/r"):
+        self.calls = []
+        self.prepare = prepare
+        self.allowed = allowed
+        self.allow_http = False
+        self.release_url = release_url
+        self.record_error = None
+
+    def startup(self):
+        self.calls.append("startup")
+
+    def check(self, manual):
+        self.calls.append(("check", manual))
+
+    def mark_checking(self):
+        self.calls.append("mark_checking")
+
+    def status(self):
+        return {"available": True, "status": "ready", "release_url": self.release_url}
+
+    def prepare_install(self):
+        self.calls.append("prepare_install")
+        return self.prepare
+
+    def log_path(self):
+        return LOG
+
+    def record_attempt(self, log_file):
+        self.calls.append("record_attempt")
+        if self.record_error is not None:
+            raise self.record_error
+
+    def cancel_attempt(self):
+        self.calls.append("cancel_attempt")
+
+    def auto_install_allowed(self):
+        return self.allowed
+
+
+class UpdateBase(Base):
+    def uctl(self, updater=None, present=None, mode="tray"):
+        self.store.save(Settings(mode=mode, autostart=False))
+        self.updater = updater or FakeUpdater()
+        self.launch = mock.Mock()
+        self.urls = []
+        self.update_loops = []
+        self.threads = []
+
+        def make_update_loop(f):
+            loop = FakeLoop()
+            loop.run_once = f
+            self.update_loops.append(loop)
+            return loop
+
+        def start_thread(f):
+            self.threads.append(f)
+            f()
+
+        c = AppController(self.paths, self.store, FakeBackend(), EXE, self.loop, self.make_tray,
+                          self.opened.append, updater=self.updater,
+                          mutexes=FakeMutexes(present=present), launch=self.launch,
+                          open_url=self.urls.append, make_update_loop=make_update_loop,
+                          start_thread=start_thread)
+        c.window = FakeWindow()
+        return c
+
+
+class InstallUpdateTests(UpdateBase):
+    def test_install_update_launches_with_relaunch_then_quits(self):
+        c = self.uctl()
+        r = c.install_update()
+        self.assertEqual(r, {"ok": True, "message": None})
+        self.launch.assert_called_once_with(SETUP, setup_args(False, True, LOG))
+        self.assertTrue(c.quitting)
+        self.assertIn("destroy", c.window.calls)
+        self.assertEqual(self.updater.calls[:2], ["prepare_install", "record_attempt"])
+
+    def test_no_final_install_after_install_update(self):
+        c = self.uctl()
+        c.install_update()
+        c.shutdown()
+        c.final_install()
+        self.assertEqual(self.launch.call_count, 1)
+
+    def test_install_update_twice_launches_once(self):
+        c = self.uctl()
+        c.install_update()
+        self.assertEqual(c.install_update(), {"ok": False, "message": None})
+        self.assertEqual(self.launch.call_count, 1)
+
+    def test_launch_error_cancels_attempt(self):
+        c = self.uctl()
+        self.launch.side_effect = OSError("denied")
+        with self.assertLogs("rotracker", "WARNING"):
+            c.install_update()
+        self.assertIn("cancel_attempt", self.updater.calls)
+
+    def test_install_update_refused_while_fetching(self):
+        c = self.uctl(present={FETCH})
+        self.assertEqual(c.install_update(), {"ok": False, "message": MSG_BUSY})
+        self.launch.assert_not_called()
+        self.assertNotIn("record_attempt", self.updater.calls)
+        self.assertFalse(c.quitting)
+
+    def test_install_update_launch_error_keeps_running(self):
+        c = self.uctl()
+        self.launch.side_effect = OSError("denied")
+        with self.assertLogs("rotracker", "WARNING"):
+            r = c.install_update()
+        self.assertEqual(r, {"ok": False, "message": MSG_LAUNCH_FAILED.format("denied")})
+        self.assertFalse(c.quitting)
+        self.assertNotIn("destroy", c.window.calls)
+        # Not marked as launched: the user may try again.
+        self.launch.side_effect = None
+        self.assertTrue(c.install_update()["ok"])
+
+    def test_install_update_prepare_failure(self):
+        c = self.uctl(updater=FakeUpdater(prepare="消えました"))
+        self.assertEqual(c.install_update(), {"ok": False, "message": "消えました"})
+        self.launch.assert_not_called()
+        self.assertNotIn("record_attempt", self.updater.calls)
+
+    def test_install_update_recheck_failure_starts_a_check(self):
+        c = self.uctl(updater=FakeUpdater(prepare="消えました"))
+        self.assertEqual(c.install_update(), {"ok": False, "message": "消えました"})
+        self.assertEqual(len(self.threads), 1)
+        self.assertIn(("check", True), self.updater.calls)
+        self.launch.assert_not_called()
+
+    def test_install_update_refused_after_shutdown(self):
+        c = self.uctl()
+        c.shutdown()
+        self.assertEqual(c.install_update(), {"ok": False, "message": None})
+        self.launch.assert_not_called()
+        self.assertNotIn("prepare_install", self.updater.calls)
+
+    def test_install_update_refused_on_system_exit(self):
+        c = self.uctl()
+        c.system_exit = True
+        self.assertEqual(c.install_update(), {"ok": False, "message": None})
+        self.launch.assert_not_called()
+        self.assertNotIn("prepare_install", self.updater.calls)
+
+    def test_install_update_record_error_does_not_launch(self):
+        u = FakeUpdater()
+        u.record_error = OSError("disk full")
+        c = self.uctl(updater=u)
+        with self.assertLogs("rotracker", "WARNING"):
+            r = c.install_update()
+        self.assertEqual(r, {"ok": False, "message": MSG_LAUNCH_FAILED.format("disk full")})
+        self.launch.assert_not_called()
+        self.assertFalse(c.quitting)
+
+    def test_install_update_without_updater(self):
+        c = self.ctl()
+        self.assertEqual(c.install_update(), {"ok": False, "message": None})
+        c.check_update()
+        c.final_install()
+        h = c.hooks()
+        self.assertIsNone(h.update_status)
+        self.assertIsNone(h.update_check)
+        self.assertIsNone(h.update_install)
+        self.assertIsNone(h.open_url)
+
+
+class FinalInstallTests(UpdateBase):
+    def test_final_install_on_user_quit(self):
+        c = self.uctl()
+        c.shutdown()
+        c.final_install()
+        self.launch.assert_called_once_with(SETUP, setup_args(True, False, LOG))
+        self.assertEqual(self.updater.calls, ["prepare_install", "record_attempt"])
+
+    def test_final_install_runs_once(self):
+        c = self.uctl()
+        c.final_install()
+        c.final_install()
+        self.assertEqual(self.launch.call_count, 1)
+
+    def test_no_install_on_system_exit(self):
+        c = self.uctl()
+        c.system_exit = True
+        c.final_install()
+        self.launch.assert_not_called()
+        self.assertNotIn("record_attempt", self.updater.calls)
+
+    def test_no_final_install_after_three_failures(self):
+        c = self.uctl(updater=FakeUpdater(allowed=False))
+        c.final_install()
+        self.launch.assert_not_called()
+        self.assertNotIn("prepare_install", self.updater.calls)
+
+    def test_no_final_install_while_fetching(self):
+        c = self.uctl(present={FETCH})
+        c.final_install()
+        self.launch.assert_not_called()
+        self.assertNotIn("record_attempt", self.updater.calls)
+
+    def test_final_install_prepare_failure_does_not_launch(self):
+        c = self.uctl(updater=FakeUpdater(prepare="消えました"))
+        c.final_install()
+        self.launch.assert_not_called()
+
+    def test_final_install_launch_error_is_logged_only(self):
+        c = self.uctl()
+        self.launch.side_effect = OSError("denied")
+        with self.assertLogs("rotracker", "WARNING"):
+            c.final_install()
+        self.assertEqual(self.updater.calls[-1], "cancel_attempt")
+
+    def test_final_install_never_raises(self):
+        u = FakeUpdater()
+        u.record_error = RuntimeError("no release is known")
+        c = self.uctl(updater=u)
+        with self.assertLogs("rotracker", "WARNING"):
+            c.final_install()
+        self.launch.assert_not_called()
+
+
+class UpdateCheckTests(UpdateBase):
+    def test_check_update_marks_checking_before_thread(self):
+        c = self.uctl()
+        c.check_update()
+        self.assertEqual(self.updater.calls, ["mark_checking", ("check", True)])
+        self.assertEqual(len(self.threads), 1)
+
+    def test_update_loop_started_and_stopped(self):
+        c = self.uctl(mode="scheduler")
+        c.startup(False)
+        self.assertEqual(self.updater.calls, ["startup"])
+        self.assertEqual(len(self.update_loops), 1)
+        loop = self.update_loops[0]
+        self.assertIsNot(loop, self.loop)
+        self.assertTrue(loop.running)
+        loop.run_once()
+        self.assertEqual(self.updater.calls[-1], ("check", False))
+        c.shutdown()
+        self.assertFalse(loop.running)
+        self.assertEqual(loop.calls, ["start", "stop"])
+
+    def test_update_hooks(self):
+        c = self.uctl()
+        h = c.hooks()
+        self.assertEqual(h.update_status(), self.updater.status())
+        h.update_check()
+        self.assertIn(("check", True), self.updater.calls)
+        self.assertTrue(h.update_install()["ok"])
+
+    def test_open_url_opens_https(self):
+        c = self.uctl()
+        self.assertTrue(c.hooks().open_url("https://example.com/r"))
+        self.assertEqual(self.urls, ["https://example.com/r"])
+
+    def test_open_url_rejects_non_https(self):
+        c = self.uctl()
+        for url in ("http://example.com/r", "file:///C:/x.exe", "", None):
+            self.assertFalse(c.hooks().open_url(url))
+        self.assertEqual(self.urls, [])
+
+    def test_open_url_http_allowed_with_override(self):
+        c = self.uctl()
+        self.updater.allow_http = True
+        self.assertTrue(c.hooks().open_url("http://127.0.0.1/r"))
+
+    def test_open_url_error_is_false(self):
+        c = self.uctl()
+
+        def boom(url):
+            raise OSError("no handler")
+
+        c.open_url = boom
+        with self.assertLogs("rotracker", "WARNING"):
+            self.assertFalse(c.hooks().open_url("https://example.com/r"))
 
 
 class AppJsonTests(unittest.TestCase):

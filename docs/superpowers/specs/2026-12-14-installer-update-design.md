@@ -182,3 +182,4 @@ Windows アプリを友人数人に配っている（配っていく）。**一�
 - 2 回目（HEAD c1344b9）: CHANGES_REQUESTED。D 3 件（`SetupMutex` と `[Code]` で同じ名前を作ると setup が自分で止まる、開き直したアプリが setup の mutex を見て終わる、mutex を見る順の競争）を直した: `SetupMutex` は使わず `[Code]` だけで扱う、`ssPostInstall` と `DeinitializeSetup` で閉じてから開く、アプリと `fetch` は自分の mutex を先に作ってから setup の mutex を見る。S 3 件（文言の変更が別の場面に出る → `SetupMutex` をやめたので消えた、二重に開かない目印、手での確かめの項目）は入れた。
 - 3 回目（HEAD 8f8582e）: CHANGES_REQUESTED。2 回目の D 3 件の直しは正しいと確認された。D 1 件（開き直したアプリが、動いている setup を消そうとして失敗する → 消せなければ無視して次の起動で消す）を直した。S 3 件（`CreateMutexW` を external で使う、2 つ目の setup の案内、待ちの直後の `AppMutex` はまれなので受け入れる）は入れた。レビュー役が「小さな追記で直る」としたので、ここで打ち切った。
 - 残る限界: レビューしたエージェントは会話そのものを見ておらず、Claude が並べたユーザーの決定だけを見た。Inno Setup の挙動はソースを読んで確かめたが、実機では確かめていない（計画の手での確認に回す）。GitHub の添付の `digest` の欄は実物で確かめていない。
+- ユーザーの承認: 2026-12-14、「OK」（HEAD d23ab3d の版に対して）。

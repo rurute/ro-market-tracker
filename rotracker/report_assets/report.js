@@ -280,6 +280,7 @@
     if (!m) {
       // A tile at once, filled in when the server answers.
       m = buildModel({ item_id: id, name, trades: [], last_success_at: null, last_status: null, problems: [], status: "active", paused_at: null, overdue: false, alert: false });
+      m.placeholder = true; // not on the server yet: if it never gets there, it was not "removed"
       models.push(m);
     }
     removedIds.delete(id); // adding again is the way back
@@ -319,6 +320,10 @@
     } else if (idx >= 0) {
       models[idx].pending = false;
       models[idx].note = { text: (r && r.body && r.body.error) || "サーバーに接続できませんでした", cls: "err" };
+    } else if (state.openId === id) {
+      // Opened from search but not in this page's list, and the server did not answer: nothing to show.
+      dropPopup();
+      state.notice = (r && r.body && r.body.error) || "サーバーに接続できませんでした";
     }
     renderAll();
   }
@@ -847,12 +852,12 @@
   function popupNav(m) {
     const others = activeOrder().filter((id) => id !== m.item.item_id).length;
     const step = (delta, text) => {
-      const b = el("button", { type: "button", onclick: () => stepPopup(delta) }, text);
+      const b = el("button", { type: "button", "data-focus": delta < 0 ? "prev" : "next", onclick: () => stepPopup(delta) }, text);
       b.disabled = !others;
       return b;
     };
     return el("div", { class: "pnav" }, step(-1, "‹ 前"), step(1, "次 ›"),
-      el("button", { type: "button", class: "pclose", title: "閉じる", "aria-label": "閉じる", onclick: () => closePopup() }, "×"));
+      el("button", { type: "button", class: "pclose", "data-focus": "close", title: "閉じる", "aria-label": "閉じる", onclick: () => closePopup() }, "×"));
   }
 
   // Closes the popup without drawing (the caller draws).
@@ -892,7 +897,7 @@
       for (const v of g.values) {
         const on = m.filters[g.key] && m.filters[g.key].has(v);
         row.append(el("button", {
-          type: "button", class: "chip" + (on ? " on" : ""),
+          type: "button", class: "chip" + (on ? " on" : ""), "data-focus": `chip-${g.key}-${v}`,
           onclick: () => {
             const set = new Set(m.filters[g.key] || []);
             set.has(v) ? set.delete(v) : set.add(v);
@@ -922,7 +927,7 @@
 
   function comboTable(m) {
     if (m.combos.length <= 1) return null;
-    const det = el("details", { class: "combos" }, el("summary", {}, `よく取引される組み合わせ（${m.combos.length} 行・全期間、カードの有無はまとめる）`));
+    const det = el("details", { class: "combos" }, el("summary", { "data-focus": "combos" }, `よく取引される組み合わせ（${m.combos.length} 行・全期間、カードの有無はまとめる）`));
     det.open = state.combosOpen;
     det.addEventListener("toggle", () => { state.combosOpen = det.open; });
     const table = el("table", {}, el("tr", {}, el("th", {}, "組み合わせ"), el("th", {}, "件数"), el("th", {}, "中央値")));
@@ -948,7 +953,7 @@
     const seg = el("div", { class: "seg", role: "group", "aria-label": "チャートの期間" });
     for (const [key, v] of Object.entries(VIEWS)) {
       seg.append(el("button", {
-        type: "button", class: key === state.view ? "on" : "", "aria-pressed": String(key === state.view),
+        type: "button", class: key === state.view ? "on" : "", "aria-pressed": String(key === state.view), "data-focus": `view-${key}`,
         title: `直近 ${v.days} 日・${v.lines[0]} 日線と ${v.lines[1]} 日線`,
         onclick: () => { state.view = key; renderDetail(); },
       }, v.label));
@@ -964,9 +969,19 @@
     const same = m && box.dataset.item === String(m.item.item_id);
     const scroll = same ? box.scrollTop : 0;
     const hadFocus = box.contains(document.activeElement);
+    // A redraw replaces every control: remember which one had focus and focus its new copy (#18 review).
+    const focusKey = hadFocus && document.activeElement.closest("[data-focus]") ? document.activeElement.closest("[data-focus]").dataset.focus : null;
     charts.forEach((c) => c.destroy());
     charts = [];
     box.textContent = "";
+    if (!m && state.openId != null) {
+      // Opened from search before this page has the item: wait for /open's reply.
+      pop.hidden = false;
+      delete box.dataset.item;
+      box.append(el("div", { class: "dhead" }, el("h2", {}, el("span", { class: "upd" }, T.updating)),
+        el("div", { class: "pnav" }, el("button", { type: "button", class: "pclose", "data-focus": "close", title: "閉じる", "aria-label": "閉じる", onclick: () => closePopup() }, "×"))));
+      return;
+    }
     if (!m) {
       pop.hidden = true;
       delete box.dataset.item;
@@ -1013,7 +1028,10 @@
       el("div", {}, `最終成功 `, last, `　直近 7 日の問題 ${m.item.problems.length ? `${m.item.problems.length} 件` : "なし"}`),
       m.item.problems.length ? probs : null));
     box.scrollTop = scroll;
-    if (hadFocus && !box.contains(document.activeElement)) box.focus({ preventScroll: true });
+    if (hadFocus && !box.contains(document.activeElement)) {
+      const again = focusKey ? [...box.querySelectorAll("[data-focus]")].find((n) => n.dataset.focus === focusKey && !n.disabled) : null;
+      (again || box).focus({ preventScroll: true });
+    }
   }
 
   function drawCharts(m, sel, shown, mainBox, countBox) {
@@ -1178,11 +1196,13 @@
     for (const m of models) {
       if (m.pending && !removedIds.has(m.item.item_id) && !fresh.includes(m)) fresh.push(m);
     }
+    const openBefore = state.openId != null ? findModel(state.openId) : null;
     models = fresh;
     state.loadError = false;
     if (state.openId != null && !findModel(state.openId)) {
-      dropPopup(); // removed elsewhere
-      state.notice = T.removed;
+      dropPopup();
+      // Removed elsewhere; an add that never reached the server was not removed, it failed.
+      if (openBefore && !openBefore.placeholder) state.notice = T.removed;
     }
     if (state.lastId != null && !findModel(state.lastId)) state.lastId = null;
     renderAll();

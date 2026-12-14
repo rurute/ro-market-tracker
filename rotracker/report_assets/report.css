@@ -119,6 +119,9 @@ table.list tr.foldrow .fold { margin: 0; border: 0; border-radius: 0; }
 #detail:focus { outline: none; }
 @media (max-width: 800px) { #detail { inset: 8px; padding: 12px; } }
 .dhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+/* the heading with ×, prev and next stays at the top while the popup scrolls (#18 review) */
+#detail > .dhead { position: sticky; top: -16px; z-index: 2; background: var(--card); margin: -16px 0 0; padding: 16px 0 8px; }
+@media (max-width: 800px) { #detail > .dhead { top: -12px; margin-top: -12px; padding-top: 12px; } }
 .dhead .dshort { margin-left: auto; }
 .pnav { display: flex; gap: 6px; margin-left: auto; align-self: center; }
 .dhead .dshort + .pnav { margin-left: 0; }

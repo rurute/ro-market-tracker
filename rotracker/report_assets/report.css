@@ -118,3 +118,17 @@ button { font: inherit; color: inherit; }
 #settings .urow { flex-wrap: wrap; gap: 8px 12px; margin-top: 6px; }
 #settings .btn:disabled { opacity: .5; cursor: default; }
 #settings .sver { font-size: 14px; }
+#settings .scols { display: grid; grid-template-columns: 2fr 1fr 1fr; }
+#settings .scol { display: flex; flex-direction: column; gap: 6px; padding: 0 18px; min-width: 0; overflow-wrap: anywhere; }
+#settings .scol:first-child { padding-left: 0; }
+#settings .scol:last-child { padding-right: 0; }
+#settings .scol + .scol { border-left: 1px solid var(--line); }
+#settings .scol h4 { margin: 0 0 2px; font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: .04em; }
+#settings .snote { font-size: 13px; }
+#settings .scol .urow { margin-top: 0; }
+@media (max-width: 800px) {
+  #settings .scols { grid-template-columns: 1fr; }
+  #settings .scol, #settings .scol:first-child, #settings .scol:last-child { padding: 10px 0 0; }
+  #settings .scol + .scol { border-left: 0; border-top: 1px solid var(--line); margin-top: 10px; }
+  #settings .scol:first-child { padding-top: 0; }
+}

@@ -245,6 +245,9 @@ def _small_icon_handle() -> int | None:
     try:
         cx = _user32.GetSystemMetrics(SM_CXSMICON)
         cy = _user32.GetSystemMetrics(SM_CYSMICON)
+        if cx <= 0 or cy <= 0:  # GetSystemMetrics returns 0 on failure, with no error code
+            log.warning("GetSystemMetrics gave a small-icon size of %dx%d; tray uses pystray's icon", cx, cy)
+            return None
         handle = _user32.LoadImageW(None, str(_icon_path()), IMAGE_ICON, cx, cy, LR_LOADFROMFILE)
         if not handle:
             log.warning("LoadImageW(icon.ico, %dx%d) failed (error %d); tray uses pystray's icon",

@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from PIL import Image, IcoImagePlugin
+from PIL import Image
 
 _SPEC = importlib.util.spec_from_file_location(
     "make_icon", Path(__file__).resolve().parent.parent / "packaging" / "make_icon.py")
@@ -24,8 +24,11 @@ class MakeIconTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def frame(self, s: int) -> Image.Image:
-        with open(self.path, "rb") as fp:
-            return IcoImagePlugin.IcoFile(fp).getimage((s, s)).convert("RGBA")
+        # Pillow's documented way to pick an ICO frame: set size, then load
+        with Image.open(self.path) as im:
+            im.size = (s, s)
+            im.load()
+            return im.convert("RGBA")
 
     def test_all_six_sizes(self):
         with Image.open(self.path) as im:

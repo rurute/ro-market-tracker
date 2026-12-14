@@ -113,10 +113,15 @@ Windows アプリを友人数人に配っている（配っていく）。**一�
 - **準備ができたまま終了したとき**: アプリの終わり（`shutdown` の後）に、setup を `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=...` で、開き直しの印を付けずに起動する。対象はユーザーが終えたとき: トレイの「終了」、`scheduler` と `manual` で窓を閉じたとき。**Windows のサインアウト・シャットダウン・タスクマネージャーで終わるときは起動しない**（次の起動の後、また「再起動して更新」が出る）。
 - 開き直しの印の渡し方（setup のコマンドラインの独自の引数など）は builder に任せる。開き直すのは `ROMarketTracker.exe`（引数なし。モードが `tray` でも窓を出す）。
 - setup を起動できなかったら、アプリは終わらずに ⚙ とヘッダーにエラーを出す。
+- **入れ替えの失敗**（builder check の問い 1。※ Claude の判断）:
+  - 開き直しの印があれば、setup は**成功しても失敗しても**最後にアプリを開く（失敗なら古い版のまま開く。Inno Setup は途中の失敗で入れたファイルを戻す）。押したのに何も開かない、をなくすため。
+  - アプリは setup を起動する前に `updates\attempt.json`（入れようとした版、時刻、ログの場所）を書く。起動時にこれがあり、`__version__` がその版より古ければ、入れ替えは失敗したとみなし、ヘッダーと ⚙ に「v0.2.0 に更新できませんでした。ログ: <場所>」を出す（`status: error`。`error` は手で押した確認の失敗と、この場合に出す）。`__version__` が同じか新しければ、成功として消す。
+  - 失敗の後も、準備のできた setup があれば「再起動して更新」は出し、終了時の黙っての入れ替えも試し続ける（原因が「取得の途中だった」なら次は通るため）。同じ版で 3 回続けて失敗したら、終了時の黙っての入れ替えはやめ、ボタンでだけ試す（失敗の表示は出し続ける）。
+- **前に取ったものの使い回し**（builder check の問い 2。※ Claude の判断）: 起動の 1 分後の確認で、`latest` の setup が `updates\` に名前どおりにあれば、SHA-256 を計り直し、`digest` と合えば取り直さずに `ready` にする。合わなければ消して取り直す。
 
 #### 画面
 
-- `GET /api/update`: `{available, status, current, latest, percent, release_url, message}`。`available: false` は開発のとき。`status` は `idle` / `checking` / `downloading` / `ready`（入れ替えの準備ができた）/ `notify`（新しい版があるが取ってこない: zip のときと、確かめられないとき）/ `error`（手で押した確認の失敗のときだけ）。
+- `GET /api/update`: `{available, status, current, latest, percent, release_url, message}`。`available: false` は開発のとき。`status` は `idle` / `checking` / `downloading` / `ready`（入れ替えの準備ができた）/ `notify`（新しい版があるが取ってこない: zip のときと、確かめられないとき）/ `error`（手で押した確認の失敗と、前の入れ替えの失敗）。前の入れ替えの失敗と `ready` が重なるときは、両方を出せる形にする（例: `status: ready` に `message` で失敗を添える。形は builder に任せる）。
 - `POST /api/update/check`（手で確認）、`POST /api/update/install`（再起動して更新）、`POST /api/update/open-page`（Release のページをブラウザで開く。`os.startfile` で `https://` の URL だけ）。どれも今の操作系 API と同じく専用ヘッダー必須。
 - ヘッダー: `ready` なら「更新の準備ができました v0.2.0［再起動して更新］」、`notify` なら「新しい版 v0.2.0 があります［ダウンロードのページを開く］」。今の取得の状態の表示の横に、目立ちすぎない色で。
 - ⚙: 版の表示の横に「更新を確認」。その下に状態の一行（確認中／最新です／ダウンロード中 42%／準備ができました［再起動して更新］／エラーの理由）。
@@ -145,7 +150,7 @@ Windows アプリを友人数人に配っている（配っていく）。**一�
 
 ### 8. テスト
 
-- WSL で: 版の比較、Release の JSON の読み取り（添付・`digest` が無いとき）、状態の移り変わり（確認 → ダウンロード → 照合 → 準備）、照合の失敗、前のダウンロードの片付け、入れたアプリ／zip／開発の分かれ、終了の理由ごとの入れ替えの有無、`/api/update*`、`unregister`（偽の backend で）、`ROTRACKER_UPDATE_URL`。
+- WSL で: 入れ替えの失敗の検出（`attempt.json`）と 3 回での打ち切り、残っていた setup の使い回し、版の比較、Release の JSON の読み取り（添付・`digest` が無いとき）、状態の移り変わり（確認 → ダウンロード → 照合 → 準備）、照合の失敗、前のダウンロードの片付け、入れたアプリ／zip／開発の分かれ、終了の理由ごとの入れ替えの有無、`/api/update*`、`unregister`（偽の backend で）、`ROTRACKER_UPDATE_URL`。
 - Windows でしか確かめられないもの（Inno Setup の実際の動き、黙っての入れ替えと開き直し、mutex を待つこと、アンインストールでの登録とデータの扱い、SmartScreen の出方）は、`docs/windows-manual-checks.md` に手での確かめとして足す。リポジトリが private の間は、`ROTRACKER_UPDATE_URL` でローカルの偽の Release（`python -m http.server` で JSON と setup を出す）を使って確かめる。
 
 ## builder に任せること

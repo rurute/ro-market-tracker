@@ -45,7 +45,7 @@
     loadFailed: "データを読み込めませんでした。サーバーが動いているか確認してください",
     removed: "このアイテムは外されています。検索から追加してください",
     addFirst: "検索から追加してください",
-    addOrResume: "検索から追加するか、停止中のタイルを押して再開してください",
+    addOrResume: "検索から追加するか、停止中のアイテムを押して再開してください",
     neverFetched: "まだ取得していません",
     jobStale: "定期実行が止まっていないか確認してください",
     scheduleHint: "定期実行が 3 時間ごとのままかもしれません。定期取得の登録を確かめてください",
@@ -620,7 +620,10 @@
     closeMenus();
     if (open) return;
     const stop = el("button", { type: "button", onclick: (e) => { e.stopPropagation(); stopTracking(id); } }, "追跡をやめる");
-    tile.append(el("div", { class: "menupop", role: "menu", onclick: (e) => e.stopPropagation() }, stop));
+    const row = tile.closest("tr");
+    // In the row table the last rows open the menu upward, so a scrolling table does not cut it off.
+    const up = row && !row.nextElementSibling?.nextElementSibling;
+    tile.append(el("div", { class: "menupop" + (up ? " up" : ""), role: "menu", onclick: (e) => e.stopPropagation() }, stop));
     stop.focus();
   }
 
@@ -628,50 +631,180 @@
     openPopup(id, { send: true });
   }
 
+  // ---- the item list: tiles or rows (#18) -----------------------------------
+  const LIST_KEY = { view: "rotracker.listView", sort: "rotracker.listSort" };
+  const VIEW_OPTIONS = [["tile", "タイル"], ["row", "一覧"]];
+  const SORT_OPTIONS = [["added", "追加順"], ["name", "名前順"], ["moved", "よく動いた順"]];
+  function storedChoice(key, options) {
+    try {
+      const v = localStorage.getItem(LIST_KEY[key]);
+      if (options.some(([k]) => k === v)) return v;
+    } catch (e) {
+      // no storage: the default
+    }
+    return options[0][0];
+  }
+  // pausedOpen: the folded paused items are shown. onlyPaused: what the last draw saw, so the
+  // group opens by itself only when the list becomes "paused items only", not on every reload.
+  const listState = { view: storedChoice("view", VIEW_OPTIONS), sort: storedChoice("sort", SORT_OPTIONS), pausedOpen: false, onlyPaused: null };
+  function setListChoice(key, value) {
+    listState[key] = value;
+    try {
+      localStorage.setItem(LIST_KEY[key], value);
+    } catch (e) {
+      // kept for this page only
+    }
+    renderTiles();
+  }
+
+  const isPaused = (m) => m.item.status === "paused";
+  function summaryOf(m) {
+    const sel = selectedTrades(m);
+    return { sel, s: ROAgg.summarize(sel, data.generated_at, m.historyStart) };
+  }
+  // Item ids not paused, in the list's order; prev/next walk the same order.
+  function activeOrder() {
+    const entries = models.filter((m) => !isPaused(m)).map((m) => {
+      const ch = summaryOf(m).s.line7.change;
+      return { id: m.item.item_id, name: m.item.name, order: models.indexOf(m), change: ch ? ch.pct : null };
+    });
+    return ROAgg.sortItems(entries, listState.sort);
+  }
+
+  function segButtons(options, current, onPick, label) {
+    const seg = el("div", { class: "seg", role: "group", "aria-label": label });
+    for (const [key, text] of options) {
+      seg.append(el("button", {
+        type: "button", class: key === current ? "on" : "", "aria-pressed": String(key === current),
+        onclick: () => onPick(key),
+      }, text));
+    }
+    return seg;
+  }
+
+  function openOnKeys(node, id) {
+    node.addEventListener("keydown", (e) => {
+      if (e.target === node && (e.key === "Enter" || e.key === " ")) {
+        e.preventDefault();
+        clickTile(id);
+      }
+    });
+  }
+  function menuButton(host, id) {
+    return el("button", {
+      type: "button", class: "menu", title: "メニュー", "aria-label": "メニュー", "aria-haspopup": "menu",
+      onclick: (e) => { e.stopPropagation(); toggleMenu(host, id); },
+    }, "⋯");
+  }
+  const warnMark = (m) => (m.warn ? el("span", { class: `mark ${m.warn}`, title: "取得の状態を確認" }, "⚠ ") : null);
+
   function renderTiles() {
     const box = document.getElementById("tiles");
     box.textContent = "";
+    if (!data || !models.length) return; // the notice says what to do
+    const active = activeOrder().map(findModel);
+    const paused = models.filter(isPaused);
+    const onlyPaused = !active.length;
+    if (onlyPaused && listState.onlyPaused !== true) listState.pausedOpen = true;
+    listState.onlyPaused = onlyPaused;
+
+    box.append(el("div", { class: "listbar" },
+      el("span", { class: "lb" }, "並べ替え"),
+      segButtons(SORT_OPTIONS, listState.sort, (k) => setListChoice("sort", k), "並べ替え"),
+      el("span", { class: "vseg" }, segButtons(VIEW_OPTIONS, listState.view, (k) => setListChoice("view", k), "並べ方"))));
+
+    const fold = paused.length
+      ? el("button", {
+        type: "button", class: "fold", "aria-expanded": String(listState.pausedOpen),
+        onclick: () => { listState.pausedOpen = !listState.pausedOpen; renderTiles(); },
+      }, `${listState.pausedOpen ? "▼" : "▶"} 停止中のアイテム（${paused.length}）`,
+        listState.pausedOpen ? null : el("span", { class: "foldnames" }, `　${paused.map((m) => m.item.name).join("・")}`))
+      : null;
     const dates = lastDays(SPARK_DAYS); // fixed: the period switch belongs to the detail chart only
-    for (const m of models) {
-      const it = m.item;
-      const paused = it.status === "paused";
-      const tile = el("div", {
-        class: "tile" + (it.item_id === state.lastId ? " sel" : "") + (paused ? " paused" : ""),
-        role: "button", tabindex: "0", "data-item": String(it.item_id),
-        onclick: () => clickTile(it.item_id),
-      });
-      tile.addEventListener("keydown", (e) => {
-        if (e.target === tile && (e.key === "Enter" || e.key === " ")) {
-          e.preventDefault();
-          clickTile(it.item_id);
-        }
-      });
-      tile.append(el("button", {
-        type: "button", class: "menu", title: "メニュー", "aria-label": "メニュー", "aria-haspopup": "menu",
-        onclick: (e) => { e.stopPropagation(); toggleMenu(tile, it.item_id); },
-      }, "⋯"));
-      tile.append(el("div", { class: "tname" }, m.warn ? el("span", { class: `mark ${m.warn}`, title: "取得の状態を確認" }, "⚠ ") : null, it.name));
-      if (m.combos.length > 1) tile.append(el("div", { class: "tcombo" }, ROAgg.selectionLabel(m.filters)));
-      const sel = selectedTrades(m);
-      const s = ROAgg.summarize(sel, data.generated_at, m.historyStart);
-      if (!s.latest) {
-        tile.append(el("div", { class: "tempty" }, "データなし"));
-      } else {
-        tile.append(
-          el("div", { class: "tprice" }, N(s.latest.price)),
-          el("div", { class: "tsub" }, `直近 ${when(s.latest.log_date)}${s.latest.adjusted ? "（カード除外）" : ""}`),
-          el("div", { class: "tlines" }, ...tileLine(7, s.line7), ...tileLine(28, s.line28)),
-          sparkline(ROAgg.rollingMedian(sel, 7, dates, m.historyStart).map((p) => p.value))
-        );
-      }
-      if (paused) {
-        tile.append(el("div", { class: "pausedtag" }, `停止中（${it.paused_at ? monthDay(it.paused_at) : "?"} から）・開くと再開`));
-      } else if (s.band && s.band.position) {
-        const [label, cls] = POSITION[s.band.position];
-        tile.append(el("span", { class: `badge ${cls}` }, label));
-      }
-      box.append(tile);
+
+    if (listState.view === "row") {
+      const table = el("table", { class: "list" }, el("tr", {},
+        ...["名前", "直近の価格", "直近", "7日線", "28日線", "推移", "位置", ""].map((h, i) => el("th", { class: i === 1 ? "num" : "" }, h))));
+      for (const m of active) table.append(itemRow(m, dates));
+      if (fold) table.append(el("tr", { class: "foldrow" }, el("td", { colspan: "8" }, fold)));
+      if (listState.pausedOpen) for (const m of paused) table.append(itemRow(m, dates));
+      box.append(el("div", { class: "tablewrap" }, table));
+    } else {
+      if (active.length) box.append(el("div", { class: "grid" }, ...active.map((m) => itemTile(m, dates))));
+      if (fold) box.append(fold);
+      if (fold && listState.pausedOpen) box.append(el("div", { class: "grid" }, ...paused.map((m) => itemTile(m, dates))));
     }
+  }
+
+  function itemTile(m, dates) {
+    const it = m.item;
+    const paused = isPaused(m);
+    const tile = el("div", {
+      class: "tile" + (it.item_id === state.lastId ? " sel" : "") + (paused ? " paused" : ""),
+      role: "button", tabindex: "0", "data-item": String(it.item_id),
+      onclick: () => clickTile(it.item_id),
+    });
+    openOnKeys(tile, it.item_id);
+    tile.append(menuButton(tile, it.item_id));
+    tile.append(el("div", { class: "tname" }, warnMark(m), it.name));
+    if (m.combos.length > 1) tile.append(el("div", { class: "tcombo" }, ROAgg.selectionLabel(m.filters)));
+    const { sel, s } = summaryOf(m);
+    if (!s.latest) {
+      tile.append(el("div", { class: "tempty" }, "データなし"));
+    } else {
+      tile.append(
+        el("div", { class: "tprice" }, N(s.latest.price)),
+        el("div", { class: "tsub" }, `直近 ${when(s.latest.log_date)}${s.latest.adjusted ? "（カード除外）" : ""}`),
+        el("div", { class: "tlines" }, ...tileLine(7, s.line7), ...tileLine(28, s.line28)),
+        sparkline(ROAgg.rollingMedian(sel, 7, dates, m.historyStart).map((p) => p.value))
+      );
+    }
+    if (paused) {
+      tile.append(el("div", { class: "pausedtag" }, `停止中（${it.paused_at ? monthDay(it.paused_at) : "?"} から）・開くと再開`));
+    } else if (s.band && s.band.position) {
+      const [label, cls] = POSITION[s.band.position];
+      tile.append(el("span", { class: `badge ${cls}` }, label));
+    }
+    return tile;
+  }
+
+  // 7日線 / 28日線 in a row: the arrow and the change; "—" when the line or its change is unknown.
+  function rowLine(l) {
+    if (l.value == null || !l.change) return el("span", { class: "muted" }, "—");
+    return el("span", { class: arrowClass(l.change.arrow) }, `${l.change.arrow} ${pct(l.change.pct)}`);
+  }
+
+  function itemRow(m, dates) {
+    const it = m.item;
+    const paused = isPaused(m);
+    const { sel, s } = summaryOf(m);
+    const tr = el("tr", {
+      class: "row" + (it.item_id === state.lastId ? " sel" : "") + (paused ? " paused" : ""),
+      role: "button", tabindex: "0", "data-item": String(it.item_id),
+      onclick: () => clickTile(it.item_id),
+    });
+    openOnKeys(tr, it.item_id);
+    const mcell = el("td", { class: "mcell" });
+    mcell.append(menuButton(mcell, it.item_id));
+    const position = paused ? el("span", { class: "badge mid" }, T.paused)
+      : s.band && s.band.position ? el("span", { class: `badge ${POSITION[s.band.position][1]}` }, POSITION[s.band.position][0])
+      : null;
+    tr.append(
+      el("td", { class: "name" }, warnMark(m), it.name, m.combos.length > 1 ? el("span", { class: "tcombo" }, ROAgg.selectionLabel(m.filters)) : null),
+      el("td", { class: "num" }, s.latest ? N(s.latest.price) : el("span", { class: "muted" }, "—")),
+      el("td", { class: "when" }, s.latest ? when(s.latest.log_date) : ""),
+      el("td", {}, rowLine(s.line7)),
+      el("td", {}, rowLine(s.line28)),
+      el("td", {}, sparkline(ROAgg.rollingMedian(sel, 7, dates, m.historyStart).map((p) => p.value))),
+      el("td", {}, position),
+      mcell);
+    return tr;
+  }
+
+  // Prev/next in the popup: only look (no /open, spec「HUMAN の判断」), skipping paused items.
+  function stepPopup(delta) {
+    const id = ROAgg.stepItem(activeOrder(), state.openId, delta);
+    if (id != null && id !== state.openId) openPopup(id, { send: false });
   }
 
   // ---- detail panel -----------------------------------------------------------
@@ -697,6 +830,17 @@
     renderAll();
     if (fresh) document.getElementById("detail").focus({ preventScroll: true });
     if (opts && opts.send) openItem(id);
+  }
+
+  function popupNav(m) {
+    const others = activeOrder().filter((id) => id !== m.item.item_id).length;
+    const step = (delta, text) => {
+      const b = el("button", { type: "button", onclick: () => stepPopup(delta) }, text);
+      b.disabled = !others;
+      return b;
+    };
+    return el("div", { class: "pnav" }, step(-1, "‹ 前"), step(1, "次 ›"),
+      el("button", { type: "button", class: "pclose", title: "閉じる", "aria-label": "閉じる", onclick: () => closePopup() }, "×"));
   }
 
   // Closes the popup without drawing (the caller draws).
@@ -827,8 +971,7 @@
     box.append(el("div", { class: "dhead" },
       el("h2", {}, `${m.item.name}`, el("span", { class: "muted small" }, `（ID ${m.item.item_id}）`), status),
       s.short ? el("span", { class: "muted dshort" }, `3 日線は 7 日線より ${pct(s.short.pct)}`) : null,
-      el("div", { class: "pnav" },
-        el("button", { type: "button", class: "pclose", title: "閉じる", "aria-label": "閉じる", onclick: () => closePopup() }, "×"))));
+      popupNav(m)));
     if (m.groups.length) box.append(chips(m));
     const band = s.band ? `${N(s.band.q1)}〜${N(s.band.q3)}` : el("span", { class: "muted small" }, "データなし");
     box.append(el("div", { class: "stats" },

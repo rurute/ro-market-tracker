@@ -61,6 +61,17 @@ _kernel32.CloseHandle.restype = wintypes.BOOL
 _kernel32.GetLongPathNameW.argtypes = (wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD)
 _kernel32.GetLongPathNameW.restype = wintypes.DWORD
 
+SM_CXSMICON, SM_CYSMICON = 49, 50
+IMAGE_ICON = 1
+LR_LOADFROMFILE = 0x10
+
+_user32 = ctypes.WinDLL("user32", use_last_error=True)
+_user32.GetSystemMetrics.argtypes = (ctypes.c_int,)
+_user32.GetSystemMetrics.restype = ctypes.c_int
+_user32.LoadImageW.argtypes = (wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT,
+                               ctypes.c_int, ctypes.c_int, wintypes.UINT)
+_user32.LoadImageW.restype = wintypes.HANDLE
+
 
 def _message(text: str, icon: int) -> None:
     ctypes.windll.user32.MessageBoxW(None, text, TITLE, MB_OK | icon | MB_SETFOREGROUND)
@@ -193,10 +204,32 @@ class _TrayPort:
         self._icon.stop()
 
 
+def _icon_path() -> Path:
+    # A function, not a constant: sys._MEIPASS exists only in the built .exe.
+    return Path(sys._MEIPASS) / "icon.ico"  # bundled by the PyInstaller spec (datas)
+
+
 def _icon_image():
     from PIL import Image
 
-    return Image.open(Path(sys._MEIPASS) / "icon.ico")  # bundled by the PyInstaller spec (datas)
+    return Image.open(_icon_path())
+
+
+def _small_icon_handle() -> int | None:
+    """HICON of icon.ico at the small-icon size (16 px at 100%, 20 at 125%, 24 at 150%), so Windows
+    picks the frame drawn for that size. None on failure (logged); the caller then falls back."""
+    try:
+        cx = _user32.GetSystemMetrics(SM_CXSMICON)
+        cy = _user32.GetSystemMetrics(SM_CYSMICON)
+        handle = _user32.LoadImageW(None, str(_icon_path()), IMAGE_ICON, cx, cy, LR_LOADFROMFILE)
+        if not handle:
+            log.warning("LoadImageW(icon.ico, %dx%d) failed (error %d); tray uses pystray's icon",
+                        cx, cy, ctypes.get_last_error())
+            return None
+        return handle
+    except Exception:
+        log.warning("loading the small tray icon failed; tray uses pystray's icon", exc_info=True)
+        return None
 
 
 def run(minimized: bool, paths: AppPaths) -> int:
@@ -223,6 +256,25 @@ def run(minimized: bool, paths: AppPaths) -> int:
         import pystray
         import webview
 
+        # pywebview 6.2.1 makes the process DPI-aware only inside webview.start()
+        # (platforms/winforms.py:677-678), but the tray is created earlier, in controller.startup().
+        # Same call, made sooner, so GetSystemMetrics(SM_CXSMICON) follows the display scale.
+        ctypes.windll.user32.SetProcessDPIAware()
+
+        class TrayIcon(pystray.Icon):
+            # Overrides pystray 0.19.5 _win32.Icon._assert_icon_handle, which re-saves the image as an
+            # ICO made from one 256 px frame and loads it at the large-icon size, so the 16 px frame
+            # drawn for the tray was never used. Check this when the pystray pin moves.
+            # pystray still frees the handle (_release_icon, from __del__ and _update_icon).
+            def _assert_icon_handle(self):
+                if self._icon_handle:
+                    return
+                handle = _small_icon_handle()
+                if handle is None:
+                    super()._assert_icon_handle()
+                else:
+                    self._icon_handle = handle
+
         paths.data_dir.mkdir(parents=True, exist_ok=True)
         store = SettingsStore(paths.settings)
         loop = JobLoop(lambda: jobs.run_job_logged(paths.db, get=http_get, sleep=time.sleep, now=now_jst))
@@ -233,7 +285,7 @@ def run(minimized: bool, paths: AppPaths) -> int:
                 pystray.MenuItem("今すぐ取得", lambda: loop.run_now()),
                 pystray.MenuItem("終了", lambda: controller.quit()),
             )
-            return _TrayPort(pystray.Icon(TRAY_NAME, _icon_image(), TITLE, menu))
+            return _TrayPort(TrayIcon(TRAY_NAME, _icon_image(), TITLE, menu))
 
         controller = AppController(
             paths, store, OsBackend(), exe=sys.executable, loop=loop,

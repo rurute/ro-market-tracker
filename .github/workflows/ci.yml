@@ -1,0 +1,31 @@
+# Run the tests on every push to main and every pull request. The required check for main is the job "test".
+# The tests run on Linux, as in development (WSL). The Windows build (build-windows.yml) runs them on Windows again.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Python tests
+        run: |
+          # PyYAML: config.yaml import; Pillow: tests/test_make_icon.py (same pins as requirements-windows.txt)
+          python -m pip install --disable-pip-version-check PyYAML==6.0.3 Pillow==13.0.0
+          python -m unittest discover -s tests
+
+      - name: JavaScript tests
+        run: node --test tests/js/*.mjs

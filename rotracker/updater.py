@@ -283,8 +283,10 @@ class Updater:
     # ---- check / download ----
 
     def mark_checking(self) -> None:
+        if self._check_lock.locked():   # a check is running; it owns the state (e.g. downloading)
+            return
         with self._lock:
-            if self._state != "ready":
+            if self._state not in ("ready", "downloading"):
                 self._state = "checking"
                 self._message = None
                 self._percent = None

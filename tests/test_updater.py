@@ -1,4 +1,5 @@
 import hashlib
+import threading
 import json
 import tempfile
 import unittest
@@ -161,14 +162,16 @@ class UpdaterFlowTest(unittest.TestCase):
 
     def test_check_failure_silent_when_auto(self):
         u = self.make(json_error=OSError("offline"))
-        u.check(manual=False)
+        with self.assertLogs("rotracker", "WARNING"):
+            u.check(manual=False)
         st = u.status()
         self.assertEqual(st["status"], "idle")
         self.assertIsNone(st["message"])
 
     def test_check_failure_shown_when_manual(self):
         u = self.make(json_error=OSError("offline"))
-        u.check(manual=True)
+        with self.assertLogs("rotracker", "WARNING"):
+            u.check(manual=True)
         st = u.status()
         self.assertEqual(st["status"], "error")
         self.assertIn("offline", st["message"])
@@ -200,19 +203,22 @@ class UpdaterFlowTest(unittest.TestCase):
     def test_download_error_removes_part(self):
         u = self.make(release=REL("v0.2.0", digest=sha(DATA)), payload=DATA,
                       download_error=OSError("cut"))
-        u.check(manual=False)
+        with self.assertLogs("rotracker", "WARNING"):
+            u.check(manual=False)
         self.assertEqual(u.status()["status"], "idle")
         self.assertIsNone(u.status()["message"])
         self.assertEqual(list(self.dir.iterdir()), [])
 
     def test_digest_mismatch_removes_file(self):
         u = self.make(release=REL("v0.2.0", digest=sha(b"other")), payload=DATA)
-        u.check(manual=True)
+        with self.assertLogs("rotracker", "WARNING"):
+            u.check(manual=True)
         st = u.status()
         self.assertEqual(st["status"], "error")
         self.assertTrue(st["message"])
         self.assertEqual(list(self.dir.iterdir()), [])
-        u.check(manual=False)
+        with self.assertLogs("rotracker", "WARNING"):
+            u.check(manual=False)
         self.assertEqual(u.status()["status"], "idle")
 
     def test_ready_skips_further_checks(self):
@@ -233,7 +239,8 @@ class UpdaterFlowTest(unittest.TestCase):
     def test_reuse_with_wrong_hash_redownloads(self):
         (self.dir / setup_name("0.2.0")).write_bytes(b"broken")
         u = self.make(release=REL("v0.2.0", digest=sha(DATA)), payload=DATA)
-        u.check(manual=False)
+        with self.assertLogs("rotracker", "WARNING"):
+            u.check(manual=False)
         self.assertEqual(self.net.download_calls, 1)
         self.assertEqual(u.status()["status"], "ready")
         self.assertEqual((self.dir / setup_name("0.2.0")).read_bytes(), DATA)
@@ -263,7 +270,8 @@ class UpdaterFlowTest(unittest.TestCase):
     def test_attempt_failed_is_reported_and_counted(self):
         u = self.ready()
         u.record_attempt(u.log_path())
-        u2 = self.ready()
+        with self.assertLogs("rotracker", "WARNING"):
+            u2 = self.ready()
         data = json.loads((self.dir / "attempt.json").read_text(encoding="utf-8"))
         self.assertEqual((data["version"], data["failures"], data["pending"]), ("0.2.0", 1, False))
         st = u2.status()
@@ -289,7 +297,8 @@ class UpdaterFlowTest(unittest.TestCase):
     def test_corrupt_attempt_is_removed(self):
         (self.dir / "attempt.json").write_text("{broken", encoding="utf-8")
         u = self.make()
-        u.startup()
+        with self.assertLogs("rotracker", "WARNING"):
+            u.startup()
         self.assertFalse((self.dir / "attempt.json").exists())
         self.assertEqual(u.status()["status"], "idle")
 
@@ -297,7 +306,8 @@ class UpdaterFlowTest(unittest.TestCase):
         u = self.ready()
         for _ in range(MAX_FAILURES):
             u.record_attempt(u.log_path())
-            u = self.ready()
+            with self.assertLogs("rotracker", "WARNING"):
+                u = self.ready()
         self.assertEqual(u.status()["status"], "ready")
         self.assertFalse(u.auto_install_allowed())
         self.assertIn("v0.2.0 に更新できませんでした", u.status()["message"])
@@ -305,7 +315,8 @@ class UpdaterFlowTest(unittest.TestCase):
     def test_prepare_install_rechecks_hash(self):
         u = self.ready()
         (self.dir / setup_name("0.2.0")).write_bytes(b"tampered")
-        r = u.prepare_install()
+        with self.assertLogs("rotracker", "WARNING"):
+            r = u.prepare_install()
         self.assertIsInstance(r, str)
         self.assertFalse((self.dir / setup_name("0.2.0")).exists())
         self.assertEqual(u.status()["status"], "idle")
@@ -344,6 +355,47 @@ class UpdaterFlowTest(unittest.TestCase):
         u._download = download
         u.check(manual=False)
         self.assertEqual(seen, [("downloading", 50), ("downloading", 100)])
+
+    def test_mark_checking_keeps_running_download(self):
+        u = self.make(release=REL("v0.2.0", digest=sha(DATA)), payload=DATA)
+        started, release = threading.Event(), threading.Event()
+        orig = self.net.download
+
+        def download(url, dest, progress):
+            progress(len(DATA) // 2, len(DATA))
+            started.set()
+            release.wait(5)
+            orig(url, dest, progress)
+
+        u._download = download
+        t = threading.Thread(target=u.check, args=(False,))
+        t.start()
+        self.assertTrue(started.wait(5))
+        u.mark_checking()
+        u.check(manual=True)          # busy: returns at once
+        st = u.status()
+        self.assertEqual((st["status"], st["percent"]), ("downloading", 50))
+        release.set()
+        t.join(5)
+        self.assertEqual(u.status()["status"], "ready")
+
+    def test_second_check_while_running_is_skipped(self):
+        u = self.make()
+        inside, release = threading.Event(), threading.Event()
+
+        def block():
+            inside.set()
+            release.wait(5)
+
+        self.net.on_get_json = block
+        t = threading.Thread(target=u.check, args=(False,))
+        t.start()
+        self.assertTrue(inside.wait(5))
+        u.check(manual=True)
+        self.assertEqual(self.net.json_calls, 1)
+        release.set()
+        t.join(5)
+        self.assertEqual(self.net.json_calls, 1)
 
     def test_install_kind(self):
         exe = Path(self._tmp.name) / "ROMarketTracker.exe"

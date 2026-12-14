@@ -67,6 +67,7 @@ _kernel32.GetLongPathNameW.argtypes = (wintypes.LPCWSTR, wintypes.LPWSTR, wintyp
 _kernel32.GetLongPathNameW.restype = wintypes.DWORD
 
 SM_CXSMICON, SM_CYSMICON = 49, 50
+SM_SHUTTINGDOWN = 0x2000
 IMAGE_ICON = 1
 LR_LOADFROMFILE = 0x10
 
@@ -424,6 +425,14 @@ def run(minimized: bool, paths: AppPaths) -> int:
             # After the loops and the server stopped (nothing fetches or clicks "update" any more)
             # and before the app mutex closes: setup waits for that mutex to go away, so starting it
             # first is safe. Never raises.
+            # on_form_closing sees a session end only when the window is closed by it (not when the
+            # loop ends some other way): ask Windows directly too. Setup started while the session
+            # ends would be killed halfway.
+            try:
+                if _user32.GetSystemMetrics(SM_SHUTTINGDOWN):
+                    controller.system_exit = True
+            except Exception:
+                log.exception("cannot read SM_SHUTTINGDOWN")
             controller.final_install()
         if mutex:
             _kernel32.CloseHandle(mutex)

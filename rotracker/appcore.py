@@ -177,27 +177,33 @@ class AppController:
         """The "再起動して更新" button: start setup with /RELAUNCH=1, then quit."""
         u = self.updater
         with self._lock:
-            if u is None or self.launch is None or self._install_launched:
+            # After shutdown() or at Windows session end, the app is leaving: never start setup.
+            if (u is None or self.launch is None or self._install_launched
+                    or self._shut_down or self.system_exit):
                 return {"ok": False, "message": None}
             if self._fetching():
                 return {"ok": False, "message": MSG_BUSY}
             try:
                 path = u.prepare_install()   # re-verifies SHA-256
-                if isinstance(path, str):
-                    return {"ok": False, "message": path}
-                log_file = u.log_path()
-                u.record_attempt(log_file)
+                if not isinstance(path, str):
+                    log_file = u.log_path()
+                    u.record_attempt(log_file)
             except Exception as e:
                 log.warning("update: cannot prepare the install: %s", e)
                 return {"ok": False, "message": MSG_LAUNCH_FAILED.format(e)}
-            try:
-                self.launch(path, setup_args(False, True, log_file))
-            except Exception as e:
-                log.warning("update: cannot start %s: %s", path, e)
-                _logged(u.cancel_attempt, "update: cannot cancel the attempt")
-                return {"ok": False, "message": MSG_LAUNCH_FAILED.format(e)}
-            self._install_launched = True
-            log.info("update: started %s", path)
+            if not isinstance(path, str):
+                try:
+                    self.launch(path, setup_args(False, True, log_file))
+                except Exception as e:
+                    log.warning("update: cannot start %s: %s", path, e)
+                    _logged(u.cancel_attempt, "update: cannot cancel the attempt")
+                    return {"ok": False, "message": MSG_LAUNCH_FAILED.format(e)}
+                self._install_launched = True
+                log.info("update: started %s", path)
+        if isinstance(path, str):
+            # The re-verify failed and dropped the file: download it again now, as the message says.
+            self.check_update()
+            return {"ok": False, "message": path}
         # Outside the lock: destroy() may wait for the GUI thread, which takes _lock in shutdown().
         self.quit()
         return {"ok": True, "message": None}

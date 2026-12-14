@@ -51,7 +51,7 @@ jobs:
 
       - name: Inno Setup
         # windows-latest ships Inno Setup 6.7.1, so this normally does nothing.
-        # verify this version exists on chocolatey before relying on it
+        # only runs if the runner image lacks Inno Setup; fails loudly if the pinned version is unavailable
         run: |
           $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ }
           if (-not $iscc) {

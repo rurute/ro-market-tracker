@@ -302,6 +302,21 @@ class UpdaterFlowTest(unittest.TestCase):
         self.assertFalse((self.dir / "attempt.json").exists())
         self.assertEqual(u.status()["status"], "idle")
 
+    def test_unreadable_attempt_is_kept(self):
+        u = self.ready()
+        u.record_attempt(u.log_path())
+        with self.assertLogs("rotracker", "WARNING"):
+            u = self.ready()  # failures: 1
+        u.record_attempt(u.log_path())
+        with mock.patch.object(Path, "read_text", side_effect=PermissionError("locked")), \
+                self.assertLogs("rotracker", "WARNING"):
+            self.make().startup()
+        self.assertTrue((self.dir / "attempt.json").exists())
+        with self.assertLogs("rotracker", "WARNING"):
+            self.ready()
+        data = json.loads((self.dir / "attempt.json").read_text(encoding="utf-8"))
+        self.assertEqual((data["failures"], data["pending"]), (2, False))
+
     def test_auto_install_stops_after_three_failures(self):
         u = self.ready()
         for _ in range(MAX_FAILURES):

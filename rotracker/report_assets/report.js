@@ -431,6 +431,8 @@
     btn.disabled = busy;
     const row = el("div", { class: "srow urow" }, btn, el("span", { class: "muted" }, text));
     if (u.status === "ready") row.append(el("button", { type: "button", class: "btn", onclick: installUpdate }, T.restartUpdate));
+    // A refused install shows in the panel too (spec: ⚙ とヘッダーにエラーを出す).
+    if (update.installError) return [row, el("div", { class: "state err" }, `● ${update.installError}`)];
     return [row];
   }
 

@@ -366,6 +366,27 @@ class InstallUpdateTests(UpdateBase):
         self.launch.assert_not_called()
         self.assertNotIn("record_attempt", self.updater.calls)
 
+    def test_install_update_recheck_failure_starts_a_check(self):
+        c = self.uctl(updater=FakeUpdater(prepare="消えました"))
+        self.assertEqual(c.install_update(), {"ok": False, "message": "消えました"})
+        self.assertEqual(len(self.threads), 1)
+        self.assertIn(("check", True), self.updater.calls)
+        self.launch.assert_not_called()
+
+    def test_install_update_refused_after_shutdown(self):
+        c = self.uctl()
+        c.shutdown()
+        self.assertEqual(c.install_update(), {"ok": False, "message": None})
+        self.launch.assert_not_called()
+        self.assertNotIn("prepare_install", self.updater.calls)
+
+    def test_install_update_refused_on_system_exit(self):
+        c = self.uctl()
+        c.system_exit = True
+        self.assertEqual(c.install_update(), {"ok": False, "message": None})
+        self.launch.assert_not_called()
+        self.assertNotIn("prepare_install", self.updater.calls)
+
     def test_install_update_record_error_does_not_launch(self):
         u = FakeUpdater()
         u.record_error = OSError("disk full")

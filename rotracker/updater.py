@@ -229,7 +229,11 @@ class Updater:
             data = json.loads(self._attempt_path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return None
-        except (OSError, ValueError) as e:
+        except OSError as e:
+            # Unreadable for now (locked, denied): keep it, or the failure count would be lost.
+            log.warning("update: cannot read %s: %s", ATTEMPT_FILE, e)
+            return None
+        except ValueError as e:
             log.warning("update: broken %s: %s", ATTEMPT_FILE, e)
             _remove(self._attempt_path)
             return None

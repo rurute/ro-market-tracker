@@ -80,6 +80,22 @@
     for (const c of children) if (c != null) e.append(c instanceof Node ? c : document.createTextNode(String(c)));
     return e;
   }
+  // The settings button's gear, drawn here: the "⚙" character depends on the font and does not read as a gear in WebView2.
+  function gearIcon() {
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", width: "18", height: "18", fill: "currentColor", "aria-hidden": "true" })) svg.setAttribute(k, v);
+    for (let i = 0; i < 8; i++) {
+      const t = document.createElementNS(NS, "rect");
+      for (const [k, v] of Object.entries({ x: "10", y: "1.5", width: "4", height: "5", rx: "1", transform: `rotate(${i * 45} 12 12)` })) t.setAttribute(k, v);
+      svg.append(t);
+    }
+    const body = document.createElementNS(NS, "path"); // ring: outer r=7.5, hole r=3
+    body.setAttribute("fill-rule", "evenodd");
+    body.setAttribute("d", "M12 4.5a7.5 7.5 0 1 0 0 15a7.5 7.5 0 1 0 0-15zM12 9a3 3 0 1 1 0 6a3 3 0 1 1 0-6z");
+    svg.append(body);
+    return svg;
+  }
   const zeny = (v) => Math.round(v).toLocaleString("ja-JP") + "z"; // exact value (tooltips)
   const pct = (x) => `${x >= 0 ? "+" : "−"}${Math.abs(x).toFixed(1)}%`;
   const when = (iso) => iso.slice(5, 16).replace("-", "/").replace("T", " ");
@@ -334,7 +350,7 @@
       el("button", {
         type: "button", id: "gear", class: "gear", title: T.settings, "aria-label": T.settings, "aria-expanded": String(settings.open),
         onclick: toggleSettings,
-      }, "⚙")];
+      }, gearIcon())];
     top.append(...parts.filter((p) => p != null));
     if (typing) searchInput.focus(); // re-adding the box blurred it (a reload may run while typing)
     renderStatusDetail(level);

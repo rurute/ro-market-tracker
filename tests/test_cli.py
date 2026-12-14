@@ -10,7 +10,9 @@ from unittest import mock
 
 from rotracker import cli
 from rotracker.db import connect
+from rotracker.mutexes import FETCH, SETUP, FakeMutexes
 from rotracker.paths import AppPaths
+from rotracker.registrations import FakeBackend
 from tests.helpers import FixtureGet
 
 T0 = "2026-12-13T12:00:00"
@@ -126,6 +128,90 @@ class CliTest(unittest.TestCase):
                 self.assertEqual(args.db, Path("data/market.db"), command)
                 self.assertEqual(args.log_dir, Path("logs"), command)
                 self.assertEqual(args.config, Path("config.yaml"), command)
+
+
+    def test_frozen_fetch_exits_0_when_setup_running(self):
+        self.frozen()
+        m = FakeMutexes(present={SETUP})
+        with mock.patch("rotracker.cli.setup_logging"), mock.patch("rotracker.cli.run_job_logged") as run_job:
+            self.assertEqual(cli.main(["fetch"], _mutexes=m, _get=FixtureGet()), 0)
+        run_job.assert_not_called()
+        self.assertEqual(m.released, [FETCH])
+
+    def test_frozen_fetch_holds_fetch_mutex_until_done(self):
+        self.frozen()
+        m = FakeMutexes()
+        seen = []
+
+        def job(*a, **k):
+            seen.append((list(m.held), list(m.released)))
+            return 0
+
+        with mock.patch("rotracker.cli.setup_logging"), mock.patch("rotracker.cli.run_job_logged", side_effect=job):
+            self.assertEqual(cli.main(["fetch"], _mutexes=m, _get=FixtureGet()), 0)
+        self.assertEqual(seen, [([FETCH], [])])
+        self.assertEqual(m.released, [FETCH])
+
+    def test_frozen_fetch_releases_mutex_when_job_raises(self):
+        self.frozen()
+        m = FakeMutexes()
+        with mock.patch("rotracker.cli.setup_logging"), mock.patch(
+            "rotracker.cli.run_job_logged", side_effect=RuntimeError("boom")
+        ):
+            with self.assertRaises(RuntimeError):
+                cli.main(["fetch"], _mutexes=m, _get=FixtureGet())
+        self.assertEqual(m.released, [FETCH])
+
+    def test_dev_fetch_takes_no_mutex(self):
+        m = FakeMutexes()
+        db = self.tmp / "m.db"
+        cfg = self.tmp / "config.yaml"
+        cfg.write_text("items: []\n", encoding="utf-8")
+        with mock.patch("sys.frozen", False, create=True), mock.patch("rotracker.cli.setup_logging"), \
+                mock.patch("rotracker.cli.run_job_logged", return_value=0):
+            cli.main(["fetch", "--db", str(db), "--config", str(cfg), "--log-dir", str(self.tmp)],
+                     _mutexes=m, _get=FixtureGet())
+        self.assertEqual(m.calls, [])
+
+    def test_unregister_deletes_task_and_run(self):
+        self.frozen()
+        b = FakeBackend(task=r'"C:\x\ROMarketTracker.exe"', run=r'"C:\x\ROMarketTracker.exe" --minimized')
+        with mock.patch("rotracker.cli.setup_logging"):
+            self.assertEqual(cli.main(["unregister"], _backend=b), 0)
+        self.assertIsNone(b.task_command())
+        self.assertIsNone(b.run_value())
+
+    def test_unregister_nothing_registered_returns_0(self):
+        self.frozen()
+        b = FakeBackend()
+        with mock.patch("rotracker.cli.setup_logging"):
+            self.assertEqual(cli.main(["unregister"], _backend=b), 0)
+
+    def test_unregister_failure_returns_1_and_tries_both(self):
+        self.frozen()
+        b = FakeBackend(task="x", run="y", fail={"delete_task"})
+        with mock.patch("rotracker.cli.setup_logging"):
+            self.assertEqual(cli.main(["unregister"], _backend=b), 1)
+        self.assertIsNone(b.run_value())  # run still deleted
+
+    def test_unregister_not_frozen_returns_2(self):
+        b = FakeBackend(task="x", run="y")
+        err = io.StringIO()
+        with mock.patch("sys.frozen", False, create=True), redirect_stderr(err):
+            self.assertEqual(cli.main(["unregister"], _backend=b), 2)
+        self.assertIn(APP_ONLY_MESSAGE, err.getvalue())
+        self.assertEqual(b.calls, [])
+
+    def test_unregister_does_not_touch_settings(self):
+        self.frozen()
+        settings = self.expected_paths().settings
+        settings.parent.mkdir(parents=True)
+        settings.write_text('{"mode": "scheduler"}', encoding="utf-8")
+        before = settings.read_bytes()
+        b = FakeBackend(task="x", run="y")
+        with mock.patch("rotracker.cli.setup_logging"):
+            cli.main(["unregister"], _backend=b)
+        self.assertEqual(settings.read_bytes(), before)
 
 
 if __name__ == "__main__":

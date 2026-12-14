@@ -272,10 +272,33 @@
     return (nowMs - Date.parse(iso)) / 3600000;
   }
 
+  // Order of the item list (#18). entries: {id, name, order, change}; change is the 7-day line's % change
+  // over 7 days, or null. "moved" puts the biggest absolute change first and unknown changes last.
+  function sortItems(entries, mode) {
+    const byOrder = (a, b) => a.order - b.order;
+    const cmp = {
+      name: (a, b) => a.name.localeCompare(b.name, "ja") || byOrder(a, b),
+      moved: (a, b) => {
+        if (a.change == null || b.change == null) return (a.change == null) - (b.change == null) || byOrder(a, b);
+        return Math.abs(b.change) - Math.abs(a.change) || byOrder(a, b);
+      },
+    }[mode] || byOrder;
+    return [...entries].sort(cmp).map((e) => e.id);
+  }
+
+  // The id `delta` (+1 or -1) away from currentId in ids, wrapping at the ends; from an end when
+  // currentId is not in ids; null when ids is empty.
+  function stepItem(ids, currentId, delta) {
+    if (!ids.length) return null;
+    const i = ids.indexOf(currentId);
+    if (i < 0) return delta > 0 ? ids[0] : ids[ids.length - 1];
+    return ids[(i + delta + ids.length) % ids.length];
+  }
+
   const api = {
     I, filterTrades, dailyStats, hoursSince, linePrice, quantile, dateRange, addDays,
     rollingMedian, rollingBand, trendChange, bandPosition, axisRange, topCombos, summarize,
-    compactNumber, axisTickFormatter, selectionLabel,
+    compactNumber, axisTickFormatter, selectionLabel, sortItems, stepItem,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof window !== "undefined") window.ROAgg = api;

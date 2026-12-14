@@ -1,12 +1,14 @@
 """Serve the dashboard against a temporary DB and a fake official site, for browser checks.
 
-Run: python3 tests/browser/serve_fixture.py --port 8799 [--all-paused] [--delay SECONDS]
+Run: python3 tests/browser/serve_fixture.py --port 8799 [--all-paused] [--many] [--delay SECONDS]
     [--mode tray|scheduler|manual [--fail-switch] [--update ready|ready-failed|notify|downloading|error|uptodate]]
 """
 import argparse
+import json
 import sys
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -26,14 +28,31 @@ SEEDS = [  # (item_id, name, fetched at)
 ]
 PAUSED_AT = "2026-12-10T05:00:00"
 SEARCH_RESULT = (FIXTURES / "search_name_tris_card.json").read_bytes()
+MANY_AT = "2026-12-13T11:30:00"
+
+
+def many_items():
+    """17 more items for --many: {item_id: (name, trades bytes)}, each with its own trend."""
+    rows = json.loads((FIXTURES / "item_25865.json").read_text(encoding="utf-8"))
+    newest = max(datetime.fromisoformat(r["log_date"][:19]) for r in rows)
+    out = {}
+    for k in range(1, 18):
+        slope = ((k * 7) % 13 - 6) / 10  # -0.6 .. +0.6, rising and falling items mixed
+        made = []
+        for r in rows:
+            days_ago = (newest - datetime.fromisoformat(r["log_date"][:19])).total_seconds() / 86400
+            price = int(int(r["price"]) * (1 + k * 0.37) * (1 + slope * -days_ago / 30))
+            made.append(dict(r, price=max(1, price)))
+        out[900000 + k] = (f"ダミー{k:02d}", json.dumps(made).encode())
+    return out
 
 
 class SlowGet(FixtureGet):
     """FixtureGet whose searches always hit, and whose trade fetches take `delay` seconds."""
 
-    def __init__(self, delay):
+    def __init__(self, delay, extra=None):
         # Candidates from the search fixture that have no trade fixture get the card trades.
-        super().__init__(overrides={1001837: FixtureGet.card_trades, 4348: FixtureGet.card_trades},
+        super().__init__(overrides={1001837: FixtureGet.card_trades, 4348: FixtureGet.card_trades, **(extra or {})},
                          search_override=SEARCH_RESULT)
         self.delay = delay
 
@@ -43,10 +62,11 @@ class SlowGet(FixtureGet):
         return super().__call__(url)
 
 
-def seed(db_path, all_paused, overdue=False):
-    get = FixtureGet()
+def seed(db_path, all_paused, overdue=False, many=None):
+    get = FixtureGet(overrides={i: b for i, (_, b) in (many or {}).items()})
+    seeds = SEEDS + [(i, name, MANY_AT) for i, (name, _) in (many or {}).items()]
     with connect(db_path) as conn:
-        for item_id, name, at in SEEDS:
+        for item_id, name, at in seeds:
             if overdue and item_id == SEEDS[0][0]:
                 at = "2026-12-11T00:00:00"  # long ago: overdue unless the mode is manual
             add_item(conn, item_id, name, at)
@@ -54,7 +74,7 @@ def seed(db_path, all_paused, overdue=False):
                          wait_max=5, get=get, sleep=lambda s: None, slot_kwargs={"gap": 0})
         with conn:
             conn.execute("INSERT INTO job_runs (started_at) VALUES (?)", ("2026-12-13T11:30:00",))
-            paused = [s[0] for s in SEEDS] if all_paused else [TRIS_CARD_ID]
+            paused = [s[0] for s in seeds] if all_paused else [TRIS_CARD_ID]
             conn.executemany("UPDATE items SET status='paused', paused_at=? WHERE item_id=?",
                              [(PAUSED_AT, i) for i in paused])
 
@@ -106,6 +126,7 @@ def main():
     p.add_argument("--all-paused", action="store_true")
     p.add_argument("--delay", type=float, default=2.0, help="seconds each fake trade fetch takes")
     p.add_argument("--overdue", action="store_true", help="make the first item overdue")
+    p.add_argument("--many", action="store_true", help="add 17 dummy items (20 in all)")
     p.add_argument("--mode", choices=["tray", "scheduler", "manual"], help="attach fake app hooks in this mode")
     p.add_argument("--fail-switch", action="store_true", help="with --mode: every settings change fails")
     p.add_argument("--update", choices=["ready", "ready-failed", "notify", "downloading", "error", "uptodate"],
@@ -115,8 +136,10 @@ def main():
         p.error("--update requires --mode")
     with tempfile.TemporaryDirectory() as tmp:
         db_path = Path(tmp) / "market.db"
-        seed(db_path, args.all_paused, args.overdue)
-        server = make_server(db_path, args.port, get=SlowGet(args.delay), now=lambda: NOW,
+        many = many_items() if args.many else None
+        seed(db_path, args.all_paused, args.overdue, many)
+        extra = {i: b for i, (_, b) in (many or {}).items()}
+        server = make_server(db_path, args.port, get=SlowGet(args.delay, extra), now=lambda: NOW,
                              slot_kwargs={"gap": 0},
                              hooks=fake_hooks(args.mode, args.fail_switch, args.update) if args.mode else None)
         print(f"serving http://localhost:{args.port}/ (db {db_path})", flush=True)

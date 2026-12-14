@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const A = require("../../rotracker/report_assets/aggregate.js");
 const { dailyStats, filterTrades, quantile, linePrice, rollingMedian, rollingBand, trendChange,
-  bandPosition, axisRange, topCombos, summarize, dateRange } = A;
+  bandPosition, axisRange, topCombos, summarize, dateRange, sortItems, stepItem } = A;
 
 // trade = [log_date, unit_price, item_count, refining_level, has_card, has_enchant, grade_level,
 //          adjusted_unit_price, card_status]
@@ -234,4 +234,34 @@ test("axisTickFormatter keeps step digits beyond 3 significant figures", () => {
   assert.deepEqual(ticks.map(f), ["1.200G", "1.205G", "1.210G"]);
   const k = [12000, 12050, 12100];
   assert.deepEqual(k.map(A.axisTickFormatter(k)), ["12.00K", "12.05K", "12.10K"]);
+});
+
+const E = (id, name, order, change) => ({ id, name, order, change });
+const items = [E(1, "時間の宝石", 0, 2), E(2, "エンペリウム", 1, -9), E(3, "オリデオコン", 2, null), E(4, "イグドラシルの実", 3, 9)];
+
+test("sortItems added keeps the order", () => {
+  assert.deepEqual(sortItems(items, "added"), [1, 2, 3, 4]);
+});
+test("sortItems name uses Japanese order", () => {
+  assert.deepEqual(sortItems(items, "name"), [4, 2, 3, 1]);
+});
+test("sortItems moved: biggest absolute change first, unknown last, ties by order", () => {
+  assert.deepEqual(sortItems(items, "moved"), [2, 4, 1, 3]);
+  assert.deepEqual(sortItems([E(1, "a", 0, -5), E(2, "b", 1, 5)], "moved"), [1, 2]);
+});
+test("sortItems unknown mode is added", () => {
+  assert.deepEqual(sortItems(items, "zzz"), [1, 2, 3, 4]);
+});
+test("sortItems does not change its input", () => {
+  const copy = items.map((x) => ({ ...x }));
+  sortItems(items, "moved");
+  assert.deepEqual(items, copy);
+});
+test("stepItem wraps around and starts from an end", () => {
+  assert.equal(stepItem([5, 6, 7], 7, 1), 5);
+  assert.equal(stepItem([5, 6, 7], 5, -1), 7);
+  assert.equal(stepItem([5, 6, 7], 6, 1), 7);
+  assert.equal(stepItem([5, 6, 7], 99, 1), 5);
+  assert.equal(stepItem([5, 6, 7], 99, -1), 7);
+  assert.equal(stepItem([], 1, 1), null);
 });

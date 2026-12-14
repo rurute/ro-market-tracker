@@ -6,8 +6,8 @@
   const I = ROAgg.I;
   const N = ROAgg.compactNumber;
   const VIEWS = {
-    short: { label: "短期", days: 14, lines: [3, 7] },
-    long: { label: "中長期", days: 90, lines: [7, 28] },
+    short: { label: "短期", days: 14, lines: [3, 7], tickDays: 2 },
+    long: { label: "中長期", days: 90, lines: [7, 28], tickDays: 14 },
   };
   const SPARK_DAYS = 14; // tile sparklines: fixed, not tied to the detail chart's period
   // One colour per line length, whatever the view (spec §7).
@@ -41,10 +41,11 @@
     busy: "別の取得の途中です",
     updating: "更新中…",
     confirmStop: "追跡をやめますか？ データは残り、もう一度検索して追加すれば履歴ごと戻ります",
-    pausedDetail: "停止中・タイルを押すと再開",
+    pausedDetail: "停止中・一覧のアイテムを押すと再開",
+    loadFailed: "データを読み込めませんでした。サーバーが動いているか確認してください",
     removed: "このアイテムは外されています。検索から追加してください",
     addFirst: "検索から追加してください",
-    addOrResume: "検索から追加するか、停止中のタイルを押して再開してください",
+    addOrResume: "検索から追加するか、停止中のアイテムを押して再開してください",
     neverFetched: "まだ取得していません",
     jobStale: "定期実行が止まっていないか確認してください",
     scheduleHint: "定期実行が 3 時間ごとのままかもしれません。定期取得の登録を確かめてください",
@@ -155,7 +156,9 @@
   const findModel = (id) => models.find((m) => m.item.item_id === id);
   const firstActive = () => models.find((m) => m.item.status === "active");
 
-  const state = { view: "short", selected: null, combosOpen: false, notice: null };
+  // openId: the item in the popup (null: closed). lastId: the item opened last, marked in the list.
+  // openerId: the item whose tile or row opened the popup; focus goes back to it on close.
+  const state = { view: "short", openId: null, lastId: null, openerId: null, combosOpen: false, notice: null, loadError: false };
 
   function selectedTrades(m) {
     return ROAgg.filterTrades(m.item.trades, { days: null, ...m.filters }, data.generated_at);
@@ -173,8 +176,23 @@
   }
   function renderAll() {
     renderTop();
+    renderNotice();
     renderTiles();
     renderDetail();
+  }
+
+  // One line above the list: a failed load, an item removed elsewhere, or what to do with no items.
+  function renderNotice() {
+    const box = document.getElementById("notice");
+    const text = state.loadError ? T.loadFailed
+      : state.notice ? state.notice
+      : !data ? null
+      : !models.length ? T.addFirst
+      : !firstActive() ? T.addOrResume
+      : null;
+    box.textContent = text || "";
+    box.className = state.loadError || state.notice ? "err" : "muted";
+    box.hidden = !text;
   }
 
   // ---- search -----------------------------------------------------------------
@@ -231,8 +249,7 @@
   function pickCandidate(c) {
     hideDrop();
     if (c.status === "active" || c.status === "paused") {
-      select(c.item_id);
-      openItem(c.item_id);
+      openPopup(c.item_id, { send: true });
     } else {
       addItem(c.item_id, c.name);
     }
@@ -263,12 +280,13 @@
     if (!m) {
       // A tile at once, filled in when the server answers.
       m = buildModel({ item_id: id, name, trades: [], last_success_at: null, last_status: null, problems: [], status: "active", paused_at: null, overdue: false, alert: false });
+      m.placeholder = true; // not on the server yet: if it never gets there, it was not "removed"
       models.push(m);
     }
     removedIds.delete(id); // adding again is the way back
     m.pending = true;
     m.note = null;
-    select(id);
+    openPopup(id, { send: false }); // the add request below is the open
     let r = null;
     try {
       r = await api("/api/items", { method: "POST", body: { item_id: id, name } });
@@ -294,13 +312,18 @@
       else models.push(m);
     } else if (r && r.status === 409) {
       if (idx >= 0) models.splice(idx, 1);
-      if (state.selected === id) {
-        state.selected = null;
+      if (state.openId === id) {
+        dropPopup();
         state.notice = T.removed;
       }
+      if (state.lastId === id) state.lastId = null;
     } else if (idx >= 0) {
       models[idx].pending = false;
       models[idx].note = { text: (r && r.body && r.body.error) || "サーバーに接続できませんでした", cls: "err" };
+    } else if (state.openId === id) {
+      // Opened from search but not in this page's list, and the server did not answer: nothing to show.
+      dropPopup();
+      state.notice = (r && r.body && r.body.error) || "サーバーに接続できませんでした";
     }
     renderAll();
   }
@@ -321,14 +344,8 @@
     removedIds.add(id);
     const idx = models.findIndex((x) => x.item.item_id === id);
     if (idx >= 0) models.splice(idx, 1);
-    if (state.selected === id) {
-      const a = firstActive();
-      if (a) select(a.item.item_id);
-      else {
-        state.selected = null;
-        setHash(null);
-      }
-    }
+    if (state.openId === id) dropPopup();
+    if (state.lastId === id) state.lastId = null;
     renderAll();
   }
 
@@ -542,29 +559,41 @@
     if (settings.error) box.append(el("div", { class: "state err" }, `● ${settings.error}`));
   }
 
+  // One item's fetch status: [last success, its problems in the last 7 days]; shared by the
+  // fetch-status table and the popup.
+  function statusCells(m) {
+    const it = m.item;
+    const last = it.last_success_at ? it.last_success_at.replace("T", " ") : "なし";
+    const paused = it.status === "paused";
+    const note = (paused ? `（${T.paused}）` : it.overdue ? "（期限を過ぎても更新なし）" : "") + (it.last_status === "error" ? "（直近は失敗）" : "");
+    const lastCell = el("span", { class: it.alert ? "err" : "" }, last + note);
+    const probs = el("div", { class: "probs" });
+    if (!it.problems.length) probs.append("なし");
+    for (const p of it.problems.slice(0, 5)) {
+      probs.append(el("div", { class: p.kind === "error" ? "err" : "warn" }, `${p.at.replace("T", " ")} ${KIND_LABEL[p.kind] || p.kind}${p.detail ? "（" + p.detail + "）" : ""}`));
+    }
+    if (it.problems.length > 5) probs.append(el("div", { class: "muted" }, `ほか ${it.problems.length - 5} 件`));
+    return [lastCell, probs];
+  }
+
+  // Shown only when something is wrong (the header says so); all OK: nothing (#18).
   function renderStatusDetail(level) {
     const box = document.getElementById("status-detail");
     box.textContent = "";
-    if (!models.length) return;
+    if (!models.length || level === "ok") return;
     const det = el("details", {}, el("summary", {}, "取得の状態"));
-    if (level !== "ok") det.open = true;
+    det.open = true;
     const table = el("table", {}, el("tr", {}, el("th", {}, "アイテム"), el("th", {}, "最終成功"), el("th", {}, "直近 7 日の問題")));
     for (const m of models) {
-      const it = m.item;
-      const last = it.last_success_at ? it.last_success_at.replace("T", " ") : "なし";
-      const paused = it.status === "paused";
-      const note = (paused ? `（${T.paused}）` : it.overdue ? "（期限を過ぎても更新なし）" : "") + (it.last_status === "error" ? "（直近は失敗）" : "");
-      const probs = el("td");
-      if (!it.problems.length) probs.append("なし");
-      for (const p of it.problems.slice(0, 5)) {
-        probs.append(el("div", { class: p.kind === "error" ? "err" : "warn" }, `${p.at.replace("T", " ")} ${KIND_LABEL[p.kind] || p.kind}${p.detail ? "（" + p.detail + "）" : ""}`));
-      }
-      if (it.problems.length > 5) probs.append(el("div", { class: "muted" }, `ほか ${it.problems.length - 5} 件`));
-      table.append(el("tr", {}, el("td", {}, it.name), el("td", { class: it.alert ? "err" : paused ? "muted" : "" }, last + note), probs));
+      const [lastCell, probs] = statusCells(m);
+      const paused = m.item.status === "paused";
+      if (paused && !m.item.alert) lastCell.className = "muted";
+      table.append(el("tr", {}, el("td", {}, m.item.name), el("td", {}, lastCell), el("td", {}, probs)));
     }
     det.append(table);
     box.append(det);
   }
+
 
   // ---- tiles ----------------------------------------------------------------
   function sparkline(values) {
@@ -608,59 +637,191 @@
     closeMenus();
     if (open) return;
     const stop = el("button", { type: "button", onclick: (e) => { e.stopPropagation(); stopTracking(id); } }, "追跡をやめる");
-    tile.append(el("div", { class: "menupop", role: "menu", onclick: (e) => e.stopPropagation() }, stop));
+    const row = tile.closest("tr");
+    // In the row table the last rows open the menu upward, so a scrolling table does not cut it off.
+    const up = row && !row.nextElementSibling?.nextElementSibling;
+    tile.append(el("div", { class: "menupop" + (up ? " up" : ""), role: "menu", onclick: (e) => e.stopPropagation() }, stop));
     stop.focus();
   }
 
   function clickTile(id) {
-    select(id);
-    openItem(id);
+    openPopup(id, { send: true });
   }
+
+  // ---- the item list: tiles or rows (#18) -----------------------------------
+  const LIST_KEY = { view: "rotracker.listView", sort: "rotracker.listSort" };
+  const VIEW_OPTIONS = [["tile", "タイル"], ["row", "一覧"]];
+  const SORT_OPTIONS = [["added", "追加順"], ["name", "名前順"], ["moved", "よく動いた順"]];
+  function storedChoice(key, options) {
+    try {
+      const v = localStorage.getItem(LIST_KEY[key]);
+      if (options.some(([k]) => k === v)) return v;
+    } catch (e) {
+      // no storage: the default
+    }
+    return options[0][0];
+  }
+  // pausedOpen: the folded paused items are shown. onlyPaused: what the last draw saw, so the
+  // group opens by itself only when the list becomes "paused items only", not on every reload.
+  const listState = { view: storedChoice("view", VIEW_OPTIONS), sort: storedChoice("sort", SORT_OPTIONS), pausedOpen: false, onlyPaused: null };
+  function setListChoice(key, value) {
+    listState[key] = value;
+    try {
+      localStorage.setItem(LIST_KEY[key], value);
+    } catch (e) {
+      // kept for this page only
+    }
+    renderTiles();
+  }
+
+  const isPaused = (m) => m.item.status === "paused";
+  function summaryOf(m) {
+    const sel = selectedTrades(m);
+    return { sel, s: ROAgg.summarize(sel, data.generated_at, m.historyStart) };
+  }
+  // Item ids not paused, in the list's order; prev/next walk the same order.
+  function activeOrder() {
+    const entries = models.filter((m) => !isPaused(m)).map((m) => {
+      const ch = summaryOf(m).s.line7.change;
+      return { id: m.item.item_id, name: m.item.name, order: models.indexOf(m), change: ch ? ch.pct : null };
+    });
+    return ROAgg.sortItems(entries, listState.sort);
+  }
+
+  function segButtons(options, current, onPick, label) {
+    const seg = el("div", { class: "seg", role: "group", "aria-label": label });
+    for (const [key, text] of options) {
+      seg.append(el("button", {
+        type: "button", class: key === current ? "on" : "", "aria-pressed": String(key === current),
+        onclick: () => onPick(key),
+      }, text));
+    }
+    return seg;
+  }
+
+  function openOnKeys(node, id) {
+    node.addEventListener("keydown", (e) => {
+      if (e.target === node && (e.key === "Enter" || e.key === " ")) {
+        e.preventDefault();
+        clickTile(id);
+      }
+    });
+  }
+  function menuButton(host, id) {
+    return el("button", {
+      type: "button", class: "menu", title: "メニュー", "aria-label": "メニュー", "aria-haspopup": "menu",
+      onclick: (e) => { e.stopPropagation(); toggleMenu(host, id); },
+    }, "⋯");
+  }
+  const warnMark = (m) => (m.warn ? el("span", { class: `mark ${m.warn}`, title: "取得の状態を確認" }, "⚠ ") : null);
 
   function renderTiles() {
     const box = document.getElementById("tiles");
     box.textContent = "";
+    if (!data || !models.length) return; // the notice says what to do
+    const active = activeOrder().map(findModel);
+    const paused = models.filter(isPaused);
+    const onlyPaused = !active.length;
+    if (onlyPaused && listState.onlyPaused !== true) listState.pausedOpen = true;
+    listState.onlyPaused = onlyPaused;
+
+    box.append(el("div", { class: "listbar" },
+      el("span", { class: "lb" }, "並べ替え"),
+      segButtons(SORT_OPTIONS, listState.sort, (k) => setListChoice("sort", k), "並べ替え"),
+      el("span", { class: "vseg" }, segButtons(VIEW_OPTIONS, listState.view, (k) => setListChoice("view", k), "並べ方"))));
+
+    const fold = paused.length
+      ? el("button", {
+        type: "button", class: "fold", "aria-expanded": String(listState.pausedOpen),
+        onclick: () => { listState.pausedOpen = !listState.pausedOpen; renderTiles(); },
+      }, `${listState.pausedOpen ? "▼" : "▶"} 停止中のアイテム（${paused.length}）`,
+        listState.pausedOpen ? null : el("span", { class: "foldnames" }, `　${paused.map((m) => m.item.name).join("・")}`))
+      : null;
     const dates = lastDays(SPARK_DAYS); // fixed: the period switch belongs to the detail chart only
-    for (const m of models) {
-      const it = m.item;
-      const paused = it.status === "paused";
-      const tile = el("div", {
-        class: "tile" + (it.item_id === state.selected ? " sel" : "") + (paused ? " paused" : ""),
-        role: "button", tabindex: "0", "data-item": String(it.item_id),
-        onclick: () => clickTile(it.item_id),
-      });
-      tile.addEventListener("keydown", (e) => {
-        if (e.target === tile && (e.key === "Enter" || e.key === " ")) {
-          e.preventDefault();
-          clickTile(it.item_id);
-        }
-      });
-      tile.append(el("button", {
-        type: "button", class: "menu", title: "メニュー", "aria-label": "メニュー", "aria-haspopup": "menu",
-        onclick: (e) => { e.stopPropagation(); toggleMenu(tile, it.item_id); },
-      }, "⋯"));
-      tile.append(el("div", { class: "tname" }, m.warn ? el("span", { class: `mark ${m.warn}`, title: "取得の状態を確認" }, "⚠ ") : null, it.name));
-      if (m.combos.length > 1) tile.append(el("div", { class: "tcombo" }, ROAgg.selectionLabel(m.filters)));
-      const sel = selectedTrades(m);
-      const s = ROAgg.summarize(sel, data.generated_at, m.historyStart);
-      if (!s.latest) {
-        tile.append(el("div", { class: "tempty" }, "データなし"));
-      } else {
-        tile.append(
-          el("div", { class: "tprice" }, N(s.latest.price)),
-          el("div", { class: "tsub" }, `直近 ${when(s.latest.log_date)}${s.latest.adjusted ? "（カード除外）" : ""}`),
-          el("div", { class: "tlines" }, ...tileLine(7, s.line7), ...tileLine(28, s.line28)),
-          sparkline(ROAgg.rollingMedian(sel, 7, dates, m.historyStart).map((p) => p.value))
-        );
-      }
-      if (paused) {
-        tile.append(el("div", { class: "pausedtag" }, `停止中（${it.paused_at ? monthDay(it.paused_at) : "?"} から）・開くと再開`));
-      } else if (s.band && s.band.position) {
-        const [label, cls] = POSITION[s.band.position];
-        tile.append(el("span", { class: `badge ${cls}` }, label));
-      }
-      box.append(tile);
+
+    if (listState.view === "row") {
+      const table = el("table", { class: "list" }, el("tr", {},
+        ...["名前", "直近の価格", "直近", "7日線", "28日線", "推移", "位置", ""].map((h, i) => el("th", { class: i === 1 ? "num" : "" }, h))));
+      for (const m of active) table.append(itemRow(m, dates));
+      if (fold) table.append(el("tr", { class: "foldrow" }, el("td", { colspan: "8" }, fold)));
+      if (listState.pausedOpen) for (const m of paused) table.append(itemRow(m, dates));
+      box.append(el("div", { class: "tablewrap" }, table));
+    } else {
+      if (active.length) box.append(el("div", { class: "grid" }, ...active.map((m) => itemTile(m, dates))));
+      if (fold) box.append(fold);
+      if (fold && listState.pausedOpen) box.append(el("div", { class: "grid" }, ...paused.map((m) => itemTile(m, dates))));
     }
+  }
+
+  function itemTile(m, dates) {
+    const it = m.item;
+    const paused = isPaused(m);
+    const tile = el("div", {
+      class: "tile" + (it.item_id === state.lastId ? " sel" : "") + (paused ? " paused" : ""),
+      role: "button", tabindex: "0", "data-item": String(it.item_id),
+      onclick: () => clickTile(it.item_id),
+    });
+    openOnKeys(tile, it.item_id);
+    tile.append(menuButton(tile, it.item_id));
+    tile.append(el("div", { class: "tname" }, warnMark(m), it.name));
+    if (m.combos.length > 1) tile.append(el("div", { class: "tcombo" }, ROAgg.selectionLabel(m.filters)));
+    const { sel, s } = summaryOf(m);
+    if (!s.latest) {
+      tile.append(el("div", { class: "tempty" }, "データなし"));
+    } else {
+      tile.append(
+        el("div", { class: "tprice" }, N(s.latest.price)),
+        el("div", { class: "tsub" }, `直近 ${when(s.latest.log_date)}${s.latest.adjusted ? "（カード除外）" : ""}`),
+        el("div", { class: "tlines" }, ...tileLine(7, s.line7), ...tileLine(28, s.line28)),
+        sparkline(ROAgg.rollingMedian(sel, 7, dates, m.historyStart).map((p) => p.value))
+      );
+    }
+    if (paused) {
+      tile.append(el("div", { class: "pausedtag" }, `停止中（${it.paused_at ? monthDay(it.paused_at) : "?"} から）・開くと再開`));
+    } else if (s.band && s.band.position) {
+      const [label, cls] = POSITION[s.band.position];
+      tile.append(el("span", { class: `badge ${cls}` }, label));
+    }
+    return tile;
+  }
+
+  // 7日線 / 28日線 in a row: the arrow and the change; "—" when the line or its change is unknown.
+  function rowLine(l) {
+    if (l.value == null || !l.change) return el("span", { class: "muted" }, "—");
+    return el("span", { class: arrowClass(l.change.arrow) }, `${l.change.arrow} ${pct(l.change.pct)}`);
+  }
+
+  function itemRow(m, dates) {
+    const it = m.item;
+    const paused = isPaused(m);
+    const { sel, s } = summaryOf(m);
+    const tr = el("tr", {
+      class: "row" + (it.item_id === state.lastId ? " sel" : "") + (paused ? " paused" : ""),
+      role: "button", tabindex: "0", "data-item": String(it.item_id),
+      onclick: () => clickTile(it.item_id),
+    });
+    openOnKeys(tr, it.item_id);
+    const mcell = el("td", { class: "mcell" });
+    mcell.append(menuButton(mcell, it.item_id));
+    const position = paused ? el("span", { class: "badge mid" }, T.paused)
+      : s.band && s.band.position ? el("span", { class: `badge ${POSITION[s.band.position][1]}` }, POSITION[s.band.position][0])
+      : null;
+    tr.append(
+      el("td", { class: "name" }, warnMark(m), it.name, m.combos.length > 1 ? el("span", { class: "tcombo" }, ROAgg.selectionLabel(m.filters)) : null),
+      el("td", { class: "num" }, s.latest ? N(s.latest.price) : el("span", { class: "muted" }, "—")),
+      el("td", { class: "when" }, s.latest ? when(s.latest.log_date) : ""),
+      el("td", {}, rowLine(s.line7)),
+      el("td", {}, rowLine(s.line28)),
+      el("td", {}, sparkline(ROAgg.rollingMedian(sel, 7, dates, m.historyStart).map((p) => p.value))),
+      el("td", {}, position),
+      mcell);
+    return tr;
+  }
+
+  // Prev/next in the popup: only look (no /open, spec「HUMAN の判断」), skipping paused items.
+  function stepPopup(delta) {
+    const id = ROAgg.stepItem(activeOrder(), state.openId, delta);
+    if (id != null && id !== state.openId) openPopup(id, { send: false });
   }
 
   // ---- detail panel -----------------------------------------------------------
@@ -674,13 +835,60 @@
     }
   }
 
-  function select(id) {
-    state.selected = id;
+  // send: POST /open for it (a click in the list or search). Prev/next and the URL hash only look.
+  function openPopup(id, opts) {
+    const fresh = state.openId == null;
+    if (fresh) state.openerId = id;
+    state.openId = id;
+    state.lastId = id;
     state.notice = null;
-    renderTiles();
-    renderDetail();
     setHash(id);
+    if (fresh) setInert(true);
+    renderAll();
+    if (fresh) document.getElementById("detail").focus({ preventScroll: true });
+    if (opts && opts.send) openItem(id);
   }
+
+  function popupNav(m) {
+    const others = activeOrder().filter((id) => id !== m.item.item_id).length;
+    const step = (delta, text) => {
+      const b = el("button", { type: "button", "data-focus": delta < 0 ? "prev" : "next", onclick: () => stepPopup(delta) }, text);
+      b.disabled = !others;
+      return b;
+    };
+    return el("div", { class: "pnav" }, step(-1, "‹ 前"), step(1, "次 ›"),
+      el("button", { type: "button", class: "pclose", "data-focus": "close", title: "閉じる", "aria-label": "閉じる", onclick: () => closePopup() }, "×"));
+  }
+
+  // Closes the popup without drawing (the caller draws).
+  function dropPopup() {
+    if (state.openId == null) return;
+    state.openId = null;
+    setHash(null);
+    setInert(false);
+  }
+
+  function closePopup() {
+    if (state.openId == null) return;
+    dropPopup();
+    renderAll();
+    const opener = document.querySelector(`[data-item="${state.openerId}"]`);
+    if (opener) opener.focus();
+  }
+
+  // While the popup is open nothing behind it takes focus or scrolls.
+  function setInert(on) {
+    for (const id of ["top", "settings", "status-detail", "notice", "tiles"]) document.getElementById(id).inert = on;
+    document.documentElement.style.overflow = on ? "hidden" : "";
+  }
+
+  document.querySelector("#pop .pop-back").addEventListener("click", () => closePopup());
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && state.openId != null) {
+      e.preventDefault();
+      closePopup();
+    }
+  });
 
   function chips(m) {
     const box = el("div", { class: "chips" });
@@ -689,7 +897,7 @@
       for (const v of g.values) {
         const on = m.filters[g.key] && m.filters[g.key].has(v);
         row.append(el("button", {
-          type: "button", class: "chip" + (on ? " on" : ""),
+          type: "button", class: "chip" + (on ? " on" : ""), "data-focus": `chip-${g.key}-${v}`,
           onclick: () => {
             const set = new Set(m.filters[g.key] || []);
             set.has(v) ? set.delete(v) : set.add(v);
@@ -719,7 +927,7 @@
 
   function comboTable(m) {
     if (m.combos.length <= 1) return null;
-    const det = el("details", { class: "combos" }, el("summary", {}, `よく取引される組み合わせ（${m.combos.length} 行・全期間、カードの有無はまとめる）`));
+    const det = el("details", { class: "combos" }, el("summary", { "data-focus": "combos" }, `よく取引される組み合わせ（${m.combos.length} 行・全期間、カードの有無はまとめる）`));
     det.open = state.combosOpen;
     det.addEventListener("toggle", () => { state.combosOpen = det.open; });
     const table = el("table", {}, el("tr", {}, el("th", {}, "組み合わせ"), el("th", {}, "件数"), el("th", {}, "中央値")));
@@ -745,7 +953,7 @@
     const seg = el("div", { class: "seg", role: "group", "aria-label": "チャートの期間" });
     for (const [key, v] of Object.entries(VIEWS)) {
       seg.append(el("button", {
-        type: "button", class: key === state.view ? "on" : "", "aria-pressed": String(key === state.view),
+        type: "button", class: key === state.view ? "on" : "", "aria-pressed": String(key === state.view), "data-focus": `view-${key}`,
         title: `直近 ${v.days} 日・${v.lines[0]} 日線と ${v.lines[1]} 日線`,
         onclick: () => { state.view = key; renderDetail(); },
       }, v.label));
@@ -754,16 +962,33 @@
   }
 
   function renderDetail() {
+    const pop = document.getElementById("pop");
     const box = document.getElementById("detail");
+    const m = state.openId == null ? null : findModel(state.openId);
+    // Same item redrawn (a reload, a chip): keep the scroll and the focus. Another item: from the top.
+    const same = m && box.dataset.item === String(m.item.item_id);
+    const scroll = same ? box.scrollTop : 0;
+    const hadFocus = box.contains(document.activeElement);
+    // A redraw replaces every control: remember which one had focus and focus its new copy (#18 review).
+    const focusKey = hadFocus && document.activeElement.closest("[data-focus]") ? document.activeElement.closest("[data-focus]").dataset.focus : null;
     charts.forEach((c) => c.destroy());
     charts = [];
     box.textContent = "";
-    const m = findModel(state.selected);
-    if (!m) {
-      const text = state.notice ? state.notice : !models.length ? T.addFirst : !firstActive() ? T.addOrResume : null;
-      if (text) box.append(el("p", { class: state.notice ? "dmsg-big err" : "dmsg-big muted" }, text));
+    if (!m && state.openId != null) {
+      // Opened from search before this page has the item: wait for /open's reply.
+      pop.hidden = false;
+      delete box.dataset.item;
+      box.append(el("div", { class: "dhead" }, el("h2", {}, el("span", { class: "upd" }, T.updating)),
+        el("div", { class: "pnav" }, el("button", { type: "button", class: "pclose", "data-focus": "close", title: "閉じる", "aria-label": "閉じる", onclick: () => closePopup() }, "×"))));
       return;
     }
+    if (!m) {
+      pop.hidden = true;
+      delete box.dataset.item;
+      return;
+    }
+    pop.hidden = false;
+    box.dataset.item = String(m.item.item_id);
     const sel = selectedTrades(m);
     const s = ROAgg.summarize(sel, data.generated_at, m.historyStart);
     const status = m.pending ? el("span", { class: "upd" }, T.updating)
@@ -772,12 +997,15 @@
       : null;
     box.append(el("div", { class: "dhead" },
       el("h2", {}, `${m.item.name}`, el("span", { class: "muted small" }, `（ID ${m.item.item_id}）`), status),
-      s.short ? el("span", { class: "muted" }, `3 日線は 7 日線より ${pct(s.short.pct)}`) : null));
+      m.item.status !== "paused" && s.band && s.band.position
+        ? el("span", { class: `badge ${POSITION[s.band.position][1]}` }, POSITION[s.band.position][0]) : null,
+      s.short ? el("span", { class: "muted dshort" }, `3 日線は 7 日線より ${pct(s.short.pct)}`) : null,
+      popupNav(m)));
     if (m.groups.length) box.append(chips(m));
     const band = s.band ? `${N(s.band.q1)}〜${N(s.band.q3)}` : el("span", { class: "muted small" }, "データなし");
     box.append(el("div", { class: "stats" },
       statCard("直近", s.latest ? N(s.latest.price) : el("span", { class: "muted small" }, "データなし"),
-        s.latest && s.latest.adjusted ? el("span", { class: "small muted" }, " カード除外") : null),
+        s.latest ? el("span", { class: "small muted" }, ` ${when(s.latest.log_date)}${s.latest.adjusted ? " カード除外" : ""}`) : null),
       lineStat(7, s.line7), lineStat(28, s.line28), statCard("普段の帯（7 日の 25〜75%）", band)));
 
     const v = VIEWS[state.view];
@@ -790,11 +1018,20 @@
     } else {
       const mainBox = el("div", { class: "chart-main" }, el("canvas"));
       const countBox = el("div", { class: "chart-count" }, el("canvas"));
-      box.append(mainBox, countBox);
+      box.append(mainBox, el("div", { class: "small muted ctitle" }, "取引件数（日ごと）"), countBox);
       drawCharts(m, sel, shown, mainBox, countBox);
     }
     const combos = comboTable(m);
     if (combos) box.append(combos);
+    const [last, probs] = statusCells(m);
+    box.append(el("div", { class: "istatus small muted" },
+      el("div", {}, `最終成功 `, last, `　直近 7 日の問題 ${m.item.problems.length ? `${m.item.problems.length} 件` : "なし"}`),
+      m.item.problems.length ? probs : null));
+    box.scrollTop = scroll;
+    if (hadFocus && !box.contains(document.activeElement)) {
+      const again = focusKey ? [...box.querySelectorAll("[data-focus]")].find((n) => n.dataset.focus === focusKey && !n.disabled) : null;
+      (again || box).focus({ preventScroll: true });
+    }
   }
 
   function drawCharts(m, sel, shown, mainBox, countBox) {
@@ -838,6 +1075,24 @@
       };
     });
     const fg = getComputedStyle(document.body).color;
+    // Both charts share this x axis and a fixed y-axis width, so a day's points and its bar line up
+    // (#18): the same range, the same ticks at noon every tickDays days, the same labels.
+    const DAY = 86400000;
+    const dayAxis = (gridOn) => ({
+      type: "linear", offset: false, min: noon(dates[0]) - DAY / 2, max: noon(end) + DAY / 2,
+      afterBuildTicks: (scale) => {
+        const ticks = [];
+        const step = VIEWS[state.view].tickDays * DAY;
+        for (let v = noon(dates[0]); v <= noon(end); v += step) ticks.push({ value: v });
+        scale.ticks = ticks;
+      },
+      ticks: { color: fg, font: tickFont, autoSkip: false, maxRotation: 0, callback: (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()}`; } },
+      grid: gridOn ? { color: grid } : { display: false },
+    });
+    const yAxisWidth = (scale) => { scale.width = 64; };
+    // No automatic padding: Chart.js pads the price chart for its point markers and not the bar
+    // chart, which would shift one plot against the other.
+    const LAYOUT = { autoPadding: false, padding: { top: 8, right: 12, bottom: 0, left: 0 } };
     const grid = getComputedStyle(document.documentElement).getPropertyValue("--line").trim() || "#d0d7de";
     const tickFont = { size: 13 };
     charts.push(new Chart(mainBox.querySelector("canvas"), {
@@ -852,15 +1107,12 @@
       options: {
         animation: false,
         maintainAspectRatio: false,
+        layout: LAYOUT,
         interaction: { mode: "nearest", intersect: false },
         scales: {
-          x: {
-            type: "linear", min: noon(dates[0]) - 43200000, max: noon(end) + 43200000,
-            ticks: { color: fg, font: tickFont, callback: (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()}`; } },
-            grid: { color: grid },
-          },
+          x: dayAxis(true),
           y: {
-            min: axis.min, max: axis.max,
+            min: axis.min, max: axis.max, afterFit: yAxisWidth,
             // No ticks at the uneven axisRange ends: every drawn tick is a multiple of one step (plan Task 2).
             ticks: {
               includeBounds: false, color: fg, font: tickFont,
@@ -902,24 +1154,27 @@
     }
     charts.push(new Chart(countBox.querySelector("canvas"), {
       type: "bar",
-      data: { labels: dates.map((d) => d.slice(5).replace("-", "/")), datasets: [{ label: "取引件数", data: [...perDay.values()], backgroundColor: "rgba(120,120,120,0.5)" }] },
+      data: { datasets: [{ label: "取引件数", data: [...perDay].map(([d, n]) => ({ x: noon(d), y: n })), backgroundColor: "rgba(120,120,120,0.5)" }] },
       options: {
-        animation: false, maintainAspectRatio: false, plugins: { legend: { display: false } },
+        animation: false, maintainAspectRatio: false, layout: LAYOUT, plugins: { legend: { display: false } },
         scales: {
-          x: { ticks: { color: fg, font: tickFont }, grid: { display: false } },
-          y: { beginAtZero: true, ticks: { precision: 0, color: fg, font: tickFont }, grid: { color: grid } },
+          x: dayAxis(false),
+          y: { beginAtZero: true, afterFit: yAxisWidth, ticks: { precision: 0, color: fg, font: tickFont }, grid: { color: grid } },
         },
       },
     }));
   }
 
   // ---- start ------------------------------------------------------------------
-  // Picks what to show without counting it as opened: no /open here (spec §2).
-  function autoSelect() {
+  // After the first successful load: #item-<ID> of an item being tracked opens its popup, without
+  // counting as opened (no /open, spec §2). Nothing opens by itself otherwise.
+  let hashRestored = false;
+  function restoreFromHash() {
+    hashRestored = true;
     const fromHash = /^#item-(\d+)$/.exec(location.hash);
-    const wanted = fromHash ? findModel(Number(fromHash[1])) : null;
-    const m = wanted || firstActive();
-    state.selected = m ? m.item.item_id : null;
+    const m = fromHash ? findModel(Number(fromHash[1])) : null;
+    if (m && m.item.status === "active") openPopup(m.item.item_id, { send: false });
+    else setHash(null);
   }
 
   // Reads /api/dashboard again and redraws, keeping the selection and each item's filters.
@@ -941,9 +1196,17 @@
     for (const m of models) {
       if (m.pending && !removedIds.has(m.item.item_id) && !fresh.includes(m)) fresh.push(m);
     }
+    const openBefore = state.openId != null ? findModel(state.openId) : null;
     models = fresh;
-    if (state.selected == null || !findModel(state.selected)) autoSelect();
+    state.loadError = false;
+    if (state.openId != null && !findModel(state.openId)) {
+      dropPopup();
+      // Removed elsewhere; an add that never reached the server was not removed, it failed.
+      if (openBefore && !openBefore.placeholder) state.notice = T.removed;
+    }
+    if (state.lastId != null && !findModel(state.lastId)) state.lastId = null;
     renderAll();
+    if (!hashRestored) restoreFromHash();
     loadUpdate();
     return true;
   }
@@ -972,7 +1235,8 @@
 
   async function start() {
     if (!(await reload())) {
-      document.getElementById("detail").append(el("p", { class: "dmsg-big err" }, "データを読み込めませんでした。サーバーが動いているか確認してください"));
+      state.loadError = true;
+      renderNotice();
     }
   }
   // The app window lives for days and is often only hidden: read the data again whenever it is

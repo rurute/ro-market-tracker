@@ -529,14 +529,14 @@
     const auto = el("input", { type: "checkbox", onchange: (e) => changeSettings(info.mode, e.target.checked) });
     auto.checked = !!info.autostart;
     auto.disabled = dis || info.mode !== "tray";
+    // Three columns (spec #19): 取得 | データ | 版と更新. They stack when the window is narrow (report.css).
+    const col = (title, ...children) => el("section", { class: "scol" }, el("h4", {}, title), ...children);
     box.append(
-      ...radios,
-      el("div", { class: "muted" }, MODE_NOTE),
-      el("label", { class: "opt" }, auto, el("span", {}, T.autostart)),
-      el("div", { class: "srow" },
-        el("button", { type: "button", class: "btn", onclick: () => api("/api/app/open-data-dir", { method: "POST" }).catch(() => null) }, T.openDataDir),
-        version),
-      ...updateRow(),
+      el("div", { class: "scols" },
+        col("取得", ...radios, el("label", { class: "opt" }, auto, el("span", {}, T.autostart, info.mode !== "tray" ? el("span", { class: "muted" }, "トレイ常駐のとき") : null)), el("div", { class: "muted snote" }, MODE_NOTE)),
+        col("データ", el("div", {},
+          el("button", { type: "button", class: "btn", onclick: () => api("/api/app/open-data-dir", { method: "POST" }).catch(() => null) }, T.openDataDir))),
+        col("版と更新", version, ...updateRow())),
       ...(info.warnings || []).map((w) => el("div", { class: "state warn" }, `● ${w}`)),
     );
     if (settings.error) box.append(el("div", { class: "state err" }, `● ${settings.error}`));

@@ -9,6 +9,7 @@
     short: { label: "短期", days: 14, lines: [3, 7] },
     long: { label: "中長期", days: 90, lines: [7, 28] },
   };
+  const SPARK_DAYS = 14; // tile sparklines: fixed, not tied to the detail chart's period
   // One colour per line length, whatever the view (spec §7).
   const LINE_COLOR = { 3: "rgb(130,80,223)", 7: "rgb(9,105,218)", 28: "rgb(219,109,40)" };
   const FAINT = "rgba(150,150,150,0.35)";
@@ -133,9 +134,12 @@
   function selectedTrades(m) {
     return ROAgg.filterTrades(m.item.trades, { days: null, ...m.filters }, data.generated_at);
   }
-  function viewDates() {
+  function lastDays(days) {
     const end = data.generated_at.slice(0, 10);
-    return ROAgg.dateRange(ROAgg.addDays(end, -(VIEWS[state.view].days - 1)), end);
+    return ROAgg.dateRange(ROAgg.addDays(end, -(days - 1)), end);
+  }
+  function viewDates() {
+    return lastDays(VIEWS[state.view].days);
   }
   function lineText(n, l) {
     if (l.value == null) return l.missing === "history" && l.historyDays > 0 ? `データ ${l.historyDays} 日分（${n} 日分たまると表示）` : "データなし";
@@ -307,21 +311,13 @@
     const top = document.getElementById("top");
     const typing = document.activeElement === searchInput;
     top.textContent = "";
-    const seg = el("div", { class: "seg" });
-    for (const [key, v] of Object.entries(VIEWS)) {
-      seg.append(el("button", {
-        type: "button", class: key === state.view ? "on" : "",
-        title: `直近 ${v.days} 日・${v.lines[0]} 日線と ${v.lines[1]} 日線`,
-        onclick: () => { state.view = key; renderAll(); },
-      }, v.label));
-    }
     const level = data.job_stale || models.some((m) => m.warn === "err") ? "err" : models.some((m) => m.warn) ? "warn" : "ok";
     const msg = data.job_stale ? `● ${T.jobStale}`
       : level === "err" ? "● 取得に失敗しているアイテムがあります"
       : level === "warn" ? "● 直近 7 日に問題が記録されたアイテムがあります"
       : data.job_last_run_at && firstActive() ? "● 全アイテム取得 OK"
       : null;
-    const parts = [el("h1", {}, "RO 相場トラッカー"), seg, searchBox,
+    const parts = [el("h1", {}, "RO 相場トラッカー"), searchBox,
       msg ? el("span", { class: `state ${level}` }, msg) : null,
       data.schedule_hint ? el("span", { class: "state warn" }, `● ${data.fetch_mode === "scheduler" ? T.scheduleHintApp : T.scheduleHint}`) : null,
       data.fetch_mode === "manual" ? el("span", { class: "muted" }, T.manualOnly) : null,
@@ -496,7 +492,7 @@
   function renderTiles() {
     const box = document.getElementById("tiles");
     box.textContent = "";
-    const dates = viewDates();
+    const dates = lastDays(SPARK_DAYS); // fixed: the period switch belongs to the detail chart only
     for (const m of models) {
       const it = m.item;
       const paused = it.status === "paused";
@@ -617,6 +613,18 @@
     return det;
   }
 
+  function viewSwitch() {
+    const seg = el("div", { class: "seg", role: "group", "aria-label": "チャートの期間" });
+    for (const [key, v] of Object.entries(VIEWS)) {
+      seg.append(el("button", {
+        type: "button", class: key === state.view ? "on" : "", "aria-pressed": String(key === state.view),
+        title: `直近 ${v.days} 日・${v.lines[0]} 日線と ${v.lines[1]} 日線`,
+        onclick: () => { state.view = key; renderDetail(); },
+      }, v.label));
+    }
+    return seg;
+  }
+
   function renderDetail() {
     const box = document.getElementById("detail");
     charts.forEach((c) => c.destroy());
@@ -645,6 +653,7 @@
       lineStat(7, s.line7), lineStat(28, s.line28), statCard("普段の帯（7 日の 25〜75%）", band)));
 
     const v = VIEWS[state.view];
+    box.append(el("div", { class: "chart-head" }, viewSwitch()));
     const shown = ROAgg.filterTrades(sel, { days: v.days }, data.generated_at);
     if (!shown.length) {
       box.append(el("div", { class: "empty" }, "データなし"));

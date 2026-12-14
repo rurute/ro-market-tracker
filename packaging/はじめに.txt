@@ -43,19 +43,25 @@ zip で使っている場合は、⚙ 設定で「手動だけ」にしてから
 データは %LOCALAPPDATA%\ROMarketTracker に残ります。要らなければ、それも消してください。
 
 ■ 困ったとき
-起動しなくなったら、Release のページから ROMarketTracker-setup-<版>.exe をダウンロードして
-入れ直してください。データは残ります。
+起動しなくなったら、https://github.com/rurute/ro-market-tracker/releases/latest から
+ROMarketTracker-setup-<版>.exe をダウンロードして入れ直してください。データは残ります。
+更新がうまくいかないときは、%LOCALAPPDATA%\ROMarketTracker\logs の setup-<版>.log を見てください。
 
 ■ Discord に貼る案内文の例
 ----------------------------------------
 RO 相場トラッカー（Windows 用）です。
-ダウンロード: <ここにリンク>
+ダウンロード: https://github.com/rurute/ro-market-tracker/releases/latest
 1. ROMarketTracker-setup-<版>.exe をダウンロードして開きます。
    「PC を保護しました」と出たら、「詳細情報」→「実行」を押します。
 2. 入れ終わるとアプリが開きます。以後は自動で更新します。
 3. 検索欄にアイテム名を入れて追加すると、価格の推移が出ます。
 詳しくは、入れたフォルダや zip の中の「はじめに.txt」を見てください。
 ----------------------------------------
+
+■ 注意
+個人が作った非公式のツールで、ガンホー・オンライン・エンターテイメントとは関係がありません。
+取得したデータやグラフは、個人での利用にとどめてください
+（公式ツールのサイトポリシーにより、コンテンツの権利は運営会社にあります）。
 
 ■ ライセンス
 このアプリは MIT ライセンスです（LICENSES\ro-market-tracker.txt）。

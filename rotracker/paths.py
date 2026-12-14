@@ -15,6 +15,10 @@ class AppPaths:
     settings: Path
     app_json: Path
 
+    @property
+    def updates_dir(self) -> Path:
+        return self.data_dir / "updates"
+
 
 def is_frozen() -> bool:
     return bool(getattr(sys, "frozen", False))

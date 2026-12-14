@@ -142,7 +142,11 @@ table.list tr.foldrow .fold { margin: 0; border: 0; border-radius: 0; }
 .stat .v { font-size: 21px; font-weight: 700; }
 .chart-head { display: flex; justify-content: flex-end; margin: 4px 0 8px; }
 .chart-main { position: relative; height: 360px; }
-.chart-count { position: relative; height: 100px; margin-top: 4px; }
+.chart-count { position: relative; height: 100px; }
+.ctitle { margin: 6px 0 0 4px; }
+.istatus { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+.istatus .probs { margin-top: 2px; }
+.dhead h2 + .badge { align-self: center; margin-top: 0; }
 .empty { padding: 60px 0; text-align: center; color: var(--muted); }
 .combos { margin-top: 12px; }
 .combos summary { cursor: pointer; color: var(--accent); }

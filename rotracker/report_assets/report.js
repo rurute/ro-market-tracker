@@ -6,8 +6,8 @@
   const I = ROAgg.I;
   const N = ROAgg.compactNumber;
   const VIEWS = {
-    short: { label: "短期", days: 14, lines: [3, 7] },
-    long: { label: "中長期", days: 90, lines: [7, 28] },
+    short: { label: "短期", days: 14, lines: [3, 7], tickDays: 2 },
+    long: { label: "中長期", days: 90, lines: [7, 28], tickDays: 14 },
   };
   const SPARK_DAYS = 14; // tile sparklines: fixed, not tied to the detail chart's period
   // One colour per line length, whatever the view (spec §7).
@@ -554,29 +554,41 @@
     if (settings.error) box.append(el("div", { class: "state err" }, `● ${settings.error}`));
   }
 
+  // One item's fetch status: [last success, its problems in the last 7 days]; shared by the
+  // fetch-status table and the popup.
+  function statusCells(m) {
+    const it = m.item;
+    const last = it.last_success_at ? it.last_success_at.replace("T", " ") : "なし";
+    const paused = it.status === "paused";
+    const note = (paused ? `（${T.paused}）` : it.overdue ? "（期限を過ぎても更新なし）" : "") + (it.last_status === "error" ? "（直近は失敗）" : "");
+    const lastCell = el("span", { class: it.alert ? "err" : "" }, last + note);
+    const probs = el("div", { class: "probs" });
+    if (!it.problems.length) probs.append("なし");
+    for (const p of it.problems.slice(0, 5)) {
+      probs.append(el("div", { class: p.kind === "error" ? "err" : "warn" }, `${p.at.replace("T", " ")} ${KIND_LABEL[p.kind] || p.kind}${p.detail ? "（" + p.detail + "）" : ""}`));
+    }
+    if (it.problems.length > 5) probs.append(el("div", { class: "muted" }, `ほか ${it.problems.length - 5} 件`));
+    return [lastCell, probs];
+  }
+
+  // Shown only when something is wrong (the header says so); all OK: nothing (#18).
   function renderStatusDetail(level) {
     const box = document.getElementById("status-detail");
     box.textContent = "";
-    if (!models.length) return;
+    if (!models.length || level === "ok") return;
     const det = el("details", {}, el("summary", {}, "取得の状態"));
-    if (level !== "ok") det.open = true;
+    det.open = true;
     const table = el("table", {}, el("tr", {}, el("th", {}, "アイテム"), el("th", {}, "最終成功"), el("th", {}, "直近 7 日の問題")));
     for (const m of models) {
-      const it = m.item;
-      const last = it.last_success_at ? it.last_success_at.replace("T", " ") : "なし";
-      const paused = it.status === "paused";
-      const note = (paused ? `（${T.paused}）` : it.overdue ? "（期限を過ぎても更新なし）" : "") + (it.last_status === "error" ? "（直近は失敗）" : "");
-      const probs = el("td");
-      if (!it.problems.length) probs.append("なし");
-      for (const p of it.problems.slice(0, 5)) {
-        probs.append(el("div", { class: p.kind === "error" ? "err" : "warn" }, `${p.at.replace("T", " ")} ${KIND_LABEL[p.kind] || p.kind}${p.detail ? "（" + p.detail + "）" : ""}`));
-      }
-      if (it.problems.length > 5) probs.append(el("div", { class: "muted" }, `ほか ${it.problems.length - 5} 件`));
-      table.append(el("tr", {}, el("td", {}, it.name), el("td", { class: it.alert ? "err" : paused ? "muted" : "" }, last + note), probs));
+      const [lastCell, probs] = statusCells(m);
+      const paused = m.item.status === "paused";
+      if (paused && !m.item.alert) lastCell.className = "muted";
+      table.append(el("tr", {}, el("td", {}, m.item.name), el("td", {}, lastCell), el("td", {}, probs)));
     }
     det.append(table);
     box.append(det);
   }
+
 
   // ---- tiles ----------------------------------------------------------------
   function sparkline(values) {
@@ -970,13 +982,15 @@
       : null;
     box.append(el("div", { class: "dhead" },
       el("h2", {}, `${m.item.name}`, el("span", { class: "muted small" }, `（ID ${m.item.item_id}）`), status),
+      m.item.status !== "paused" && s.band && s.band.position
+        ? el("span", { class: `badge ${POSITION[s.band.position][1]}` }, POSITION[s.band.position][0]) : null,
       s.short ? el("span", { class: "muted dshort" }, `3 日線は 7 日線より ${pct(s.short.pct)}`) : null,
       popupNav(m)));
     if (m.groups.length) box.append(chips(m));
     const band = s.band ? `${N(s.band.q1)}〜${N(s.band.q3)}` : el("span", { class: "muted small" }, "データなし");
     box.append(el("div", { class: "stats" },
       statCard("直近", s.latest ? N(s.latest.price) : el("span", { class: "muted small" }, "データなし"),
-        s.latest && s.latest.adjusted ? el("span", { class: "small muted" }, " カード除外") : null),
+        s.latest ? el("span", { class: "small muted" }, ` ${when(s.latest.log_date)}${s.latest.adjusted ? " カード除外" : ""}`) : null),
       lineStat(7, s.line7), lineStat(28, s.line28), statCard("普段の帯（7 日の 25〜75%）", band)));
 
     const v = VIEWS[state.view];
@@ -989,11 +1003,15 @@
     } else {
       const mainBox = el("div", { class: "chart-main" }, el("canvas"));
       const countBox = el("div", { class: "chart-count" }, el("canvas"));
-      box.append(mainBox, countBox);
+      box.append(mainBox, el("div", { class: "small muted ctitle" }, "取引件数（日ごと）"), countBox);
       drawCharts(m, sel, shown, mainBox, countBox);
     }
     const combos = comboTable(m);
     if (combos) box.append(combos);
+    const [last, probs] = statusCells(m);
+    box.append(el("div", { class: "istatus small muted" },
+      el("div", {}, `最終成功 `, last, `　直近 7 日の問題 ${m.item.problems.length ? `${m.item.problems.length} 件` : "なし"}`),
+      m.item.problems.length ? probs : null));
     box.scrollTop = scroll;
     if (hadFocus && !box.contains(document.activeElement)) box.focus({ preventScroll: true });
   }
@@ -1039,6 +1057,24 @@
       };
     });
     const fg = getComputedStyle(document.body).color;
+    // Both charts share this x axis and a fixed y-axis width, so a day's points and its bar line up
+    // (#18): the same range, the same ticks at noon every tickDays days, the same labels.
+    const DAY = 86400000;
+    const dayAxis = (gridOn) => ({
+      type: "linear", offset: false, min: noon(dates[0]) - DAY / 2, max: noon(end) + DAY / 2,
+      afterBuildTicks: (scale) => {
+        const ticks = [];
+        const step = VIEWS[state.view].tickDays * DAY;
+        for (let v = noon(dates[0]); v <= noon(end); v += step) ticks.push({ value: v });
+        scale.ticks = ticks;
+      },
+      ticks: { color: fg, font: tickFont, autoSkip: false, maxRotation: 0, callback: (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()}`; } },
+      grid: gridOn ? { color: grid } : { display: false },
+    });
+    const yAxisWidth = (scale) => { scale.width = 64; };
+    // No automatic padding: Chart.js pads the price chart for its point markers and not the bar
+    // chart, which would shift one plot against the other.
+    const LAYOUT = { autoPadding: false, padding: { top: 8, right: 12, bottom: 0, left: 0 } };
     const grid = getComputedStyle(document.documentElement).getPropertyValue("--line").trim() || "#d0d7de";
     const tickFont = { size: 13 };
     charts.push(new Chart(mainBox.querySelector("canvas"), {
@@ -1053,15 +1089,12 @@
       options: {
         animation: false,
         maintainAspectRatio: false,
+        layout: LAYOUT,
         interaction: { mode: "nearest", intersect: false },
         scales: {
-          x: {
-            type: "linear", min: noon(dates[0]) - 43200000, max: noon(end) + 43200000,
-            ticks: { color: fg, font: tickFont, callback: (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()}`; } },
-            grid: { color: grid },
-          },
+          x: dayAxis(true),
           y: {
-            min: axis.min, max: axis.max,
+            min: axis.min, max: axis.max, afterFit: yAxisWidth,
             // No ticks at the uneven axisRange ends: every drawn tick is a multiple of one step (plan Task 2).
             ticks: {
               includeBounds: false, color: fg, font: tickFont,
@@ -1103,12 +1136,12 @@
     }
     charts.push(new Chart(countBox.querySelector("canvas"), {
       type: "bar",
-      data: { labels: dates.map((d) => d.slice(5).replace("-", "/")), datasets: [{ label: "取引件数", data: [...perDay.values()], backgroundColor: "rgba(120,120,120,0.5)" }] },
+      data: { datasets: [{ label: "取引件数", data: [...perDay].map(([d, n]) => ({ x: noon(d), y: n })), backgroundColor: "rgba(120,120,120,0.5)" }] },
       options: {
-        animation: false, maintainAspectRatio: false, plugins: { legend: { display: false } },
+        animation: false, maintainAspectRatio: false, layout: LAYOUT, plugins: { legend: { display: false } },
         scales: {
-          x: { ticks: { color: fg, font: tickFont }, grid: { display: false } },
-          y: { beginAtZero: true, ticks: { precision: 0, color: fg, font: tickFont }, grid: { color: grid } },
+          x: dayAxis(false),
+          y: { beginAtZero: true, afterFit: yAxisWidth, ticks: { precision: 0, color: fg, font: tickFont }, grid: { color: grid } },
         },
       },
     }));

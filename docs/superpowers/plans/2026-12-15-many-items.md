@@ -152,7 +152,7 @@ Expected: `20`
     - `#item-<ID>` があり、そのアイテムが追跡中のときだけ `openPopup(id, { send: false })` を呼ぶ。
     - 起動時の最初の読み込みで 1 回だけ呼ぶ。`reloadOnce` からは呼ばない。
   - `select(id)` は `openPopup(id, { send: false })` に、`clickTile(id)` は `openPopup(id, { send: true })` に置き換える。
-  - 検索の候補から開く・追加する流れ（`pickCandidate` → `openItem` / `addItem`）では、`addItem` の中の `select(id)` を `openPopup(id, { send: false })` にする（追加の POST がすでに出ている）。追跡中のアイテムを候補から開くときは `openPopup(id, { send: true })` にする。
+  - 検索の候補から開く・追加する流れ（`pickCandidate` → `openItem` / `addItem`）では、`addItem` の中の `select(id)` を `openPopup(id, { send: false })` にする（追加の POST がすでに出ている）。追跡中か停止中のアイテムを候補から開くとき（今の `select(id); openItem(id)`）は `openPopup(id, { send: true })` にする。
 
 - [ ] **Step 3: ポップアップの見た目と閉じ方**
   - `#pop` は `position: fixed; inset: 0; z-index: 20`。

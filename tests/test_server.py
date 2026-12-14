@@ -170,6 +170,89 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.post("/api/app/open-data-dir"), (200, {"available": True}))
         self.assertEqual(self.calls, ["show", "open_dir"])
 
+
+    def update_hooks(self, install=None, status=None):
+        hooks = self.make_hooks()
+        self.ustatus = status if status is not None else {
+            "available": True, "status": "notify", "current": rotracker.__version__, "latest": "9.9.9",
+            "percent": None, "release_url": "https://example.com/r", "message": None}
+        self.install_result = install if install is not None else {"ok": True, "message": None}
+        hooks.update_status = lambda: dict(self.ustatus)
+
+        def check():
+            self.calls.append("check")
+            self.ustatus["status"] = "checking"
+
+        def do_install():
+            self.calls.append("install")
+            return self.install_result
+
+        hooks.update_check = check
+        hooks.update_install = do_install
+        hooks.open_url = lambda url: self.calls.append(("open", url))
+        return hooks
+
+    def test_update_unavailable_without_hooks(self):
+        self.assertEqual(self.json("GET", "/api/update", headers=TRACKER),
+                         (200, {"available": False, "current": rotracker.__version__}))
+        for path in ("/api/update/check", "/api/update/install", "/api/update/open-page"):
+            self.assertEqual(self.post(path)[0], 404, path)
+
+    def test_update_unavailable_with_hooks_but_no_updater(self):
+        self.restart(hooks=self.make_hooks())
+        self.assertEqual(self.json("GET", "/api/update", headers=TRACKER),
+                         (200, {"available": False, "current": rotracker.__version__}))
+        for path in ("/api/update/check", "/api/update/install", "/api/update/open-page"):
+            self.assertEqual(self.post(path)[0], 404, path)
+        self.assertEqual(self.calls, [])
+
+    def test_update_status_passthrough(self):
+        self.restart(hooks=self.update_hooks())
+        self.assertEqual(self.json("GET", "/api/update", headers=TRACKER), (200, self.ustatus))
+
+    def test_update_check_returns_status_after_check(self):
+        self.restart(hooks=self.update_hooks())
+        status, data = self.post("/api/update/check")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["status"], "checking")
+        self.assertEqual(self.calls, ["check"])
+
+    def test_update_requires_header(self):
+        self.restart(hooks=self.update_hooks())
+        self.assertEqual(self.json("GET", "/api/update")[0], 403)
+        for path in ("/api/update/check", "/api/update/install", "/api/update/open-page"):
+            self.assertEqual(self.json("POST", path, {})[0], 403, path)
+        self.assertEqual(self.calls, [])
+
+    def test_update_install_ok(self):
+        self.restart(hooks=self.update_hooks())
+        self.assertEqual(self.post("/api/update/install"), (200, {"ok": True, "message": None}))
+        self.assertEqual(self.calls, ["install"])
+
+    def test_update_install_conflict(self):
+        failure = {"ok": False, "message": "取得の途中です。終わってから押してください"}
+        self.restart(hooks=self.update_hooks(install=failure))
+        self.assertEqual(self.post("/api/update/install"), (409, failure))
+
+    def test_open_page_uses_status_url(self):
+        self.restart(hooks=self.update_hooks())
+        status, data = self.post("/api/update/open-page", {"url": "https://evil.example/x.exe"})
+        self.assertEqual((status, data), (200, {"ok": True}))
+        self.assertEqual(self.calls, [("open", "https://example.com/r")])
+
+    def test_open_page_without_url(self):
+        hooks = self.update_hooks()
+        self.ustatus["release_url"] = None
+        self.restart(hooks=hooks)
+        self.assertEqual(self.post("/api/update/open-page"), (200, {"ok": False}))
+        self.assertEqual(self.calls, [])
+
+    def test_open_page_rejected_by_hook(self):
+        hooks = self.update_hooks()
+        hooks.open_url = lambda url: False
+        self.restart(hooks=hooks)
+        self.assertEqual(self.post("/api/update/open-page"), (200, {"ok": False}))
+
     def test_dashboard_passes_fetch_mode(self):
         self.restart(hooks=self.make_hooks(mode="manual"))
         self.assertEqual(self.json("GET", "/api/dashboard")[1]["fetch_mode"], "manual")

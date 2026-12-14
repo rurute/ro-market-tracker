@@ -95,6 +95,7 @@ button { font: inherit; color: inherit; }
 .stat { background: var(--soft); border-radius: 10px; padding: 8px 12px; }
 .stat .l { font-size: 14px; color: var(--muted); }
 .stat .v { font-size: 21px; font-weight: 700; }
+.chart-head { display: flex; justify-content: flex-end; margin: 4px 0 8px; }
 .chart-main { position: relative; height: 360px; }
 .chart-count { position: relative; height: 100px; margin-top: 4px; }
 .empty { padding: 60px 0; text-align: center; color: var(--muted); }

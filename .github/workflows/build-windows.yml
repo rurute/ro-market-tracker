@@ -32,8 +32,9 @@ jobs:
 
       - name: Tests (on Windows)
         run: |
-          # tzdata: zoneinfo has no system time zone data on Windows (same pin as requirements-windows.txt)
-          python -m pip install --disable-pip-version-check PyYAML==6.0.3 tzdata==2026.6
+          # tzdata: zoneinfo has no system time zone data on Windows; Pillow: tests/test_make_icon.py
+          # (same pins as requirements-windows.txt)
+          python -m pip install --disable-pip-version-check PyYAML==6.0.3 tzdata==2026.6 Pillow==13.0.0
           if ($LASTEXITCODE -ne 0) { exit 1 }
           python -m unittest discover -s tests
           if ($LASTEXITCODE -ne 0) { exit 1 }

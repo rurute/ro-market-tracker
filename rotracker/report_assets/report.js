@@ -54,6 +54,14 @@
     autostart: "PC の起動時に開く",
     openDataDir: "データの場所を開く",
     switchFailed: "設定を変えられませんでした",
+    checkUpdate: "更新を確認",
+    restartUpdate: "再起動して更新",
+    openPage: "ダウンロードのページを開く",
+    upToDate: "最新です",
+    checking: "確認しています…",
+    downloading: (p) => `ダウンロードしています… ${p}%`,
+    updReady: (v) => `更新の準備ができました v${v}`,
+    updNotify: (v) => `新しい版 v${v} があります`,
   };
   const MODE_OPTIONS = [
     ["tray", "トレイ常駐", "窓を閉じてもトレイに残り、1 時間ごとに取得します"],
@@ -319,6 +327,7 @@
       : null;
     const parts = [el("h1", {}, "RO 相場トラッカー"), searchBox,
       msg ? el("span", { class: `state ${level}` }, msg) : null,
+      ...updateBanner(),
       data.schedule_hint ? el("span", { class: "state warn" }, `● ${data.fetch_mode === "scheduler" ? T.scheduleHintApp : T.scheduleHint}`) : null,
       data.fetch_mode === "manual" ? el("span", { class: "muted" }, T.manualOnly) : null,
       el("span", { class: "muted" }, data.job_last_run_at ? `最終更新 ${data.job_last_run_at.slice(0, 16).replace("T", " ")}` : T.neverFetched),
@@ -331,6 +340,100 @@
     renderStatusDetail(level);
   }
 
+  // ---- updates (spec §3) ------------------------------------------------------
+  // `info` is the last GET /api/update; `installError` is an install refusal, shown until the next load.
+  const update = { info: null, timer: null, installError: null };
+
+  async function loadUpdate() {
+    clearTimeout(update.timer);
+    update.timer = null;
+    let r = null;
+    try {
+      r = await api("/api/update");
+    } catch (e) {
+      r = null;
+    }
+    if (!r || !r.ok) return;
+    update.info = r.body;
+    update.installError = null;
+    redrawUpdate();
+  }
+
+  // Redraws the header and the panel, and keeps polling while the panel is open and work is going on.
+  function redrawUpdate() {
+    renderTop();
+    renderSettings();
+    clearTimeout(update.timer);
+    update.timer = null;
+    const st = update.info && update.info.status;
+    if (settings.open && (st === "checking" || st === "downloading")) update.timer = setTimeout(loadUpdate, 2000);
+  }
+
+  function updateBanner() {
+    const u = update.info;
+    if (!u || !u.available) return [];
+    const out = [];
+    if (u.status === "ready") {
+      out.push(el("span", { class: "state upd" }, `● ${T.updReady(u.latest)}`,
+        el("button", { type: "button", class: "btn upd-btn", onclick: installUpdate }, T.restartUpdate)));
+    } else if (u.status === "notify") {
+      out.push(el("span", { class: "state upd" }, `● ${T.updNotify(u.latest)}`,
+        el("button", { type: "button", class: "btn upd-btn", onclick: openReleasePage }, T.openPage)));
+    }
+    if (u.message && (u.status === "ready" || u.status === "notify" || u.status === "error")) {
+      out.push(el("span", { class: "state warn" }, `● ${u.message}`));
+    }
+    if (update.installError) out.push(el("span", { class: "state err" }, `● ${update.installError}`));
+    return out;
+  }
+
+  async function installUpdate() {
+    let r = null;
+    try {
+      r = await api("/api/update/install", { method: "POST" });
+    } catch (e) {
+      r = null;
+    }
+    if (r && r.ok) return; // the app restarts
+    update.installError = (r && r.body && r.body.message) || null;
+    redrawUpdate();
+  }
+
+  function openReleasePage() {
+    api("/api/update/open-page", { method: "POST" }).catch(() => null);
+  }
+
+  async function checkUpdate() {
+    let r = null;
+    try {
+      r = await api("/api/update/check", { method: "POST" });
+    } catch (e) {
+      r = null;
+    }
+    if (r && r.ok) {
+      update.info = r.body;
+      update.installError = null;
+      redrawUpdate();
+    }
+  }
+
+  function updateRow() {
+    const u = update.info;
+    if (!u || !u.available) return [];
+    let text = u.message || "";
+    if (u.status === "checking") text = T.checking;
+    else if (u.status === "downloading") text = T.downloading(u.percent || 0);
+    else if (u.status === "ready" && !u.message) text = T.updReady(u.latest);
+    else if (u.status === "notify" && !u.message) text = T.updNotify(u.latest);
+    else if (u.status === "idle" && !text) text = "";
+    const busy = u.status === "checking" || u.status === "downloading";
+    const btn = el("button", { type: "button", class: "btn", onclick: checkUpdate }, T.checkUpdate);
+    btn.disabled = busy;
+    const row = el("div", { class: "srow urow" }, btn, el("span", { class: "muted" }, text));
+    if (u.status === "ready") row.append(el("button", { type: "button", class: "btn", onclick: installUpdate }, T.restartUpdate));
+    return [row];
+  }
+
   // ---- settings panel (Windows app) -------------------------------------------
   // `info` is the last GET /api/settings; `error`/`warnings` are shown in the panel.
   const settings = { open: false, info: null, busy: false, error: null };
@@ -341,9 +444,12 @@
     const gear = document.getElementById("gear");
     if (gear) gear.setAttribute("aria-expanded", String(settings.open)); // not renderTop: keep what is typed in the search box
     if (!settings.open) {
+      clearTimeout(update.timer);
+      update.timer = null;
       renderSettings();
       return;
     }
+    loadUpdate();
     settings.info = null;
     renderSettings();
     let r = null;
@@ -409,6 +515,7 @@
       el("div", { class: "srow" },
         el("button", { type: "button", class: "btn", onclick: () => api("/api/app/open-data-dir", { method: "POST" }).catch(() => null) }, T.openDataDir),
         version),
+      ...updateRow(),
       ...(info.warnings || []).map((w) => el("div", { class: "state warn" }, `● ${w}`)),
     );
     if (settings.error) box.append(el("div", { class: "state err" }, `● ${settings.error}`));
@@ -816,6 +923,7 @@
     models = fresh;
     if (state.selected == null || !findModel(state.selected)) autoSelect();
     renderAll();
+    loadUpdate();
     return true;
   }
 

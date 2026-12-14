@@ -134,14 +134,19 @@ git commit -m "aggregate: sortItems and stepItem for the item list (#18)"
     - `send` が true なら `openItem(id)`（`/open`）を呼ぶ。
   - `closePopup()`: ポップアップを閉じる。
     - `state.openId = null` にし、ハッシュを外す。
-    - フォーカスを、押したタイルか行（`[data-item="<id>"]`）に戻す。
+    - フォーカスを、ポップアップを開いたときのタイルか行（`[data-item="<id>"]`）に戻す。前・次で移っていても、開いたときのものに戻す（`state.openerId` に覚えておく）。その要素がもうなければ、フォーカスは動かさない。
   - DOM: `index.html` に `<div id="pop" hidden><div class="pop-back"></div><section id="detail" role="dialog" aria-modal="true" tabindex="-1"></section></div>`。`#detail` は今の場所（`#tiles` の下）から移す。
 
 - [ ] **Step 1: fixture に `--many` を足す**
   - `serve_fixture.py` に `--many` を足す。付けると、`SEEDS` のあとに 17 個のアイテムを足す。
     - `item_id` は `900001`〜`900017`、名前は `ダミー01`〜`ダミー17`。
-    - 取引は `FixtureGet(overrides={id: bytes})` で渡す。中身は `item_25865.json` の各行の `price` を、アイテムごとに `(1 + k * 0.37)` 倍したもの（k は 1〜17）。
-  - `seed()` に `many` 引数を足し、`attempt_item` で取得してから足す。`--all-paused` のときは足したものも停止中にする。
+    - 取引は `item_25865.json` の各行を元に、アイテムごとに値の動きを変えて作る。
+      - 各行の `price` に `(1 + k * 0.37) * (1 + s_k * d / 30)` を掛ける。
+      - `d` は、その行の日付が最新の取引の日から何日前か。
+      - `s_k` は k ごとに −0.6〜+0.6 の違う値で、上がるものと下がるものが混ざるようにする。
+      - こうして 7 日線の変化がアイテムごとに違うようにする。定数を掛けるだけでは % が全部同じになり、「よく動いた順」を確かめられない。
+    - 作った bytes は、`seed()` の `FixtureGet(overrides=…)` と、サーバーに渡す `SlowGet` の overrides の両方に入れる。押されて `/open` で取りにいったときも、`item_9000xx.json` を探しに行かないように。
+  - `seed()` に `many` 引数を足し、`SEEDS` と同じ時刻 `2026-12-13T11:30:00` で `add_item` と `attempt_item` を呼んで取得する（取得の間隔に入っているので、押しても取りにいかない）。`--all-paused` のときは、足したものも停止中にする。
 
 Run: `python3 tests/browser/serve_fixture.py --port 8796 --many` を背景で起動し、`curl -s localhost:8796/api/dashboard | python3 -c "import json,sys; print(len(json.load(sys.stdin)['items']))"`
 Expected: `20`
@@ -150,7 +155,8 @@ Expected: `20`
   - `state` の `selected` をなくし、`openId` と `lastId` に置き換える。
   - `autoSelect()` を `restoreFromHash()` に置き換える。
     - `#item-<ID>` があり、そのアイテムが追跡中のときだけ `openPopup(id, { send: false })` を呼ぶ。
-    - 起動時の最初の読み込みで 1 回だけ呼ぶ。`reloadOnce` からは呼ばない。
+    - 最初に**成功した**読み込みのあとで 1 回だけ呼ぶ（最初の読み込みが失敗し、あとの読み直しで成功した場合も含む）。2 回目以降の `reloadOnce` からは呼ばない。
+  - `start()` の「データを読み込めませんでした…」は、今は `#detail` に足している。`#detail` はポップアップの中に移って隠れるので、`#notice`（Step 5）に出すように変える。読み込みに成功したら消す。
   - `select(id)` は `openPopup(id, { send: false })` に、`clickTile(id)` は `openPopup(id, { send: true })` に置き換える。
   - 検索の候補から開く・追加する流れ（`pickCandidate` → `openItem` / `addItem`）では、`addItem` の中の `select(id)` を `openPopup(id, { send: false })` にする（追加の POST がすでに出ている）。追跡中か停止中のアイテムを候補から開くとき（今の `select(id); openItem(id)`）は `openPopup(id, { send: true })` にする。
 
@@ -165,10 +171,12 @@ Expected: `20`
     - `keydown` の `Escape`（ポップアップが開いているときだけ）
   - どれでも `closePopup()` を呼ぶ。
   - 開いたら `#detail` にフォーカスを移す。
-  - 開いている間は、`#top`、`#settings`、`#status-detail`、`#tiles` に `inert` を付ける。閉じたら外す。
+  - 開いている間は、`#pop` 以外の `body` の直下の要素すべて（`#top`、`#settings`、`#status-detail`、`#notice`、`#tiles`）に `inert` を付ける。閉じたら外す。帯は `#tiles` の中なので一緒に止まる。
+  - 開いている間は、後ろの一覧がスクロールしないようにする。`document.documentElement.style.overflow = "hidden"` にし、`#detail` に `overscroll-behavior: contain` を付ける。閉じたら戻す。
 
 - [ ] **Step 4: 描き直しで中身とスクロールを保つ**
-  - `renderDetail()` は、ポップアップが開いていれば `#detail.scrollTop` を覚えておき、描き直したあとに戻す。
+  - `renderDetail()` は、描き直す前と同じアイテムのときだけ `#detail.scrollTop` を戻す。前・次で別のアイテムになったときは先頭から。
+  - 描き直す前にフォーカスが `#detail` の中にあったら、描き直したあとに `#detail` にフォーカスを戻す（`body` に落ちないように）。
   - `state.openId` が null なら `#pop` を `hidden` にして何も描かない。
   - `state.combosOpen` は今のまま使う。
 
@@ -216,6 +224,17 @@ git commit -m "Detail opens as a popup; open and last-opened items are separate 
   - `state.openId`、`state.lastId`、`openPopup`、`closePopup`（Task 2）
 - Produces: `listState = { view: "tile" | "row", sort: "added" | "name" | "moved", pausedOpen: boolean }`。読み込み時に `localStorage` から復元する。`pausedOpen` は覚えない。
 
+**`#tiles` の作り**: 今の `#tiles` はそれ自体がグリッド（`report.css` の `#tiles { display: grid … }`）。これを、ただの入れ物にする。中身は上から次の順に並べる。
+
+- 帯（`div.listbar`）
+- 追跡中のアイテム
+  - タイルのときは `div.grid`（今の `#tiles` のグリッドの指定を移す）
+  - 一覧のときは `div.tablewrap` に入れた `table.list`
+- 畳んだ行（`button.fold`）
+- 停止中のアイテム（開いているときだけ）
+  - タイルのときはもう 1 つの `div.grid`
+  - 一覧のときは同じ表の続きの行
+
 - [ ] **Step 1: 帯と並べ替え**
   - `#tiles` の上に帯を描く。
     - 左: 「並べ替え」と、ボタン 3 つ（`.seg`、押されたものに `on`）
@@ -237,18 +256,26 @@ git commit -m "Detail opens as a popup; open and last-opened items are separate 
     - 名前: 組み合わせがあれば、名前の横に `ROAgg.selectionLabel(m.filters)` を小さく出す。
     - 直近の価格: `N(latest.price)`、右寄せ。
     - 直近: `when(latest.log_date)`。
-    - 7日線・28日線: 矢印と `pct(change.pct)`。値はない。データが足りないときは「—」。
+    - 7日線・28日線: 矢印と `pct(change.pct)`。値はない。次のときは「—」。
+      - 線の値がない
+      - 値はあるが変化がわからない（タイルの「7日前 データなし」にあたる）
     - 推移: 今の `sparkline` を幅 120px で。
     - 位置: 今の `POSITION` のバッジ。停止中は「停止中」のバッジ。
     - ⋯: 今のメニュー。
   - 数字と日時の列には `font-variant-numeric: tabular-nums` を付ける。
-  - 行全体を押すと `openPopup(id, { send: true })` を呼ぶ。行は `role="button"`、`tabindex="0"` にし、Enter と Space でも開く（今のタイルと同じ）。
+  - 行全体を押すと `openPopup(id, { send: true })` を呼ぶ。行（`tr`）には `data-item="<id>"`、`role="button"`、`tabindex="0"` を付け、Enter と Space でも開く（今のタイルと同じ）。
+  - 「⋯」のメニュー: `toggleMenu(host, id)` は、渡された要素に `div.menupop` を足す。行では、最後の `td`（`position: relative`）を渡す。
+    - `.menupop` の位置の CSS は、`.tile` のほかにこの `td` でも効くようにする。
+    - 窓が 760px のときに最後の行でメニューを開き、切れずに見えることを確かめる（切れるなら、上に開く）。
   - 停止中の行は、表の最後の畳んだ行の後ろに、タイルと同じ条件で並べる。
   - 窓が 800px 以下のときは、表を包む `div` を `overflow-x: auto` にする。
 
 - [ ] **Step 4: アイテムがないとき**
   - 1 つもないときは、一覧の場所に `T.addFirst` を出す。帯も出さない。
-  - 停止中しかないときは、`listState.pausedOpen` を最初から true にする。文は「検索から追加するか、停止中のアイテムを押して再開してください」（`T.addOrResume` を書き換える）。
+  - 停止中しかないときは、停止中のまとまりを開いておく。
+    - `listState.pausedOpen = true` にするのは、「停止中しかない」状態に**変わったとき**だけ（前の描画では追跡中があった、または最初の描画）。
+    - 描くたびに true にすると、たたんでも読み直しのたびに開いてしまう。
+  - 文は「検索から追加するか、停止中のアイテムを押して再開してください」（`T.addOrResume` を書き換える）。
 
 - [ ] **Step 5: 前・次**
   - 「‹ 前」「次 ›」は `ROAgg.stepItem(activeIdsInListOrder, state.openId, ∓1)` で次の id を決める。
@@ -308,7 +335,8 @@ git commit -m "Item list: tile/row views, sorting, folded paused items, prev/nex
   - 取引件数のグラフを、価格のグラフと同じ線形の時刻の軸にする。
     - データは `{ x: noon(d), y: 件数 }`。
     - `min` と `max` は価格のグラフと同じ値（`noon(dates[0]) - 43200000`、`noon(end) + 43200000`）。
-    - 棒の幅は 1 日の幅の約 70%。`chartArea.width / dates.length * 0.7` を `barThickness` にし、`resize` のときも計算し直す。
+    - 棒の幅は Chart.js 4 の既定に任せる（線形の軸では、点の間の最小の間隔＝1 日の約 72% になる）。`barThickness` は指定しない。
+    - x 軸に `offset: false` を明示する（棒のグラフの既定で、軸の両端に余白が入らないように）。
   - 2 つのグラフで x の目盛りの設定を共有する。
     - 同じ `ticks.callback`（`M/D`）を使う。
     - 同じ `ticks.stepSize` を使う。短期は 2 日、中長期は 14 日（ミリ秒で）。
@@ -361,3 +389,21 @@ Expected: 幅 1280 前後の画像
 git add docs/images/dashboard.png
 git commit -m "README image: the popup detail (#18)"
 ```
+
+## レビューの記録
+
+- 2026-12-15、fresh な Claude のサブエージェントで、spec と今のコードに突き合わせてレビューした。H はなし。
+- D（直した）
+  - 読み込みの失敗の文が、隠れた `#detail` に出る。`#notice` に出し、URL から開くのは最初に成功した読み込みのあとにした。
+  - `--many` のデータが定数倍だけで、7 日線の変化が全部同じになり「よく動いた順」を確かめられない。アイテムごとに値の動きを変えた。
+  - `--many` のアイテムを押すと、存在しない fixture を探しに行くおそれがある。`SlowGet` にも渡し、取得の時刻を `SEEDS` と同じにした。
+  - `#tiles` がそれ自体グリッドで、帯・畳んだ行・表が 1 マスずつになる。入れ物にして中の作りを書いた。`inert` の対象に `#notice` を足した。
+  - 行に `data-item` がなく、`⋯` のメニューが `tr` に足される。`tr` に `data-item`、メニューは `td` に足すことにした。
+- S（Claude が決めた）
+  - フォーカスは、開いたときの要素に戻す。
+  - スクロールを戻すのは同じアイテムのときだけ。
+  - 描き直しのあともフォーカスを `#detail` に保つ。
+  - 後ろの一覧を止める。
+  - 棒の幅は Chart.js に任せる。
+  - `pausedOpen` は状態が変わったときだけ開く。
+  - 行の「—」は、変化がわからないときにも出す。

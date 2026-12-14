@@ -8,12 +8,17 @@
 
 ## Windows アプリとして使う
 
-配布物は `ROMarketTracker-<版>.zip`（中身はフォルダ `ROMarketTracker\` 一つ）。
+配布物は GitHub Release の 2 つ。ふつうはインストーラを使う。
 
-1. zip を右クリック →「すべて展開」してから、展開したフォルダの `ROMarketTracker.exe` を開く。**展開せずに開かない**（「Failed to load Python DLL」と出たら展開していない）。
-2. 初回は SmartScreen の「PC を保護しました」→「詳細情報」→「実行」。署名はしていない。
-3. 窓が出る。検索欄にアイテム名を入れて追加すると、取得してグラフが出る。
+- `ROMarketTracker-setup-<版>.exe`（インストーラ。おすすめ）: ユーザーごとに `%LOCALAPPDATA%\Programs\ROMarketTracker\` に入る（管理者の許可は要らない。入れ先は選べない）。自動で更新する
+- `ROMarketTracker-<版>.zip`（入れずに使いたい人向け。中身はフォルダ `ROMarketTracker\` 一つ）: 新しい版は知らせるだけで、自動では入れ替えない
+
+1. `ROMarketTracker-setup-<版>.exe` を開く。初回は SmartScreen の「PC を保護しました」→「詳細情報」→「実行」。署名はしていない。
+2. 入れ終わるとアプリが開く。スタートメニューとデスクトップに「RO 相場トラッカー」ができる。
+3. 検索欄にアイテム名を入れて追加すると、取得してグラフが出る。
 4. 画面の ⚙ から、取得のモードを選ぶ（初回の既定は「トレイ常駐」）。
+
+zip の場合は、zip を右クリック →「すべて展開」してから、展開したフォルダの `ROMarketTracker.exe` を開く。**展開せずに開かない**（「Failed to load Python DLL」と出たら展開していない）。
 
 | モード | 動き |
 | --- | --- |
@@ -23,22 +28,28 @@
 
 「PC の起動時に開く」をオンにすると、サインインしたときにトレイだけで起動する（スタートアップの値 `ROMarketTracker`）。
 
-- **データの場所**: `%LOCALAPPDATA%\ROMarketTracker\`（`market.db`・`logs\`・`settings.json`・`app.json`・画面の保存領域 `webview\`）。設定の「データの場所を開く」でも開ける。フォルダを別の場所に移しても、新しい版に入れ替えても、データは残る
-- 使うのをやめるとき: 設定で「手動だけ」にしてから、窓を閉じる（手動だけでは、窓を閉じるとアプリが終わる）→ 展開したフォルダを消す。データが要らなければ `%LOCALAPPDATA%\ROMarketTracker` も消す
-- 新しい版に入れ替えるとき: 古いフォルダを消して、新しい zip を展開する
-- zip の中には `はじめに.txt` と、同梱したソフトのライセンス文（`LICENSES\`）が入っている
+- **データの場所**: `%LOCALAPPDATA%\ROMarketTracker\`（`market.db`・`logs\`・`settings.json`・`app.json`・画面の保存領域 `webview\`・更新のダウンロード `updates\`）。設定の「データの場所を開く」でも開ける。入れ直しても、新しい版に入れ替えても、データは残る
+- **更新**（インストーラで入れたとき）: 起動の 1 分後とその後 6 時間ごとに、GitHub の最新の Release を確かめ、新しい版の setup をダウンロードして照合する。準備ができると、ヘッダーに「更新の準備ができました v<版>」と「再起動して更新」が出る。押すとアプリが閉じて入れ替わり、新しい版で開き直す。押さなくても、アプリが終わるとき（トレイの「終了」、手動だけ・タスクスケジューラで窓を閉じたとき）に入れ替わる（サインアウトやシャットダウンのときは入れ替えない）。⚙ の「更新を確認」で今すぐ確かめることもできる。setup のログは `%LOCALAPPDATA%\ROMarketTracker\logs\setup-<版>.log`
+- **zip のアプリ**: 新しい版があると、ヘッダーに「新しい版 v<版> があります」と「ダウンロードのページを開く」が出る
+- **アンインストール**: Windows の「設定」→「アプリ」から「RO 相場トラッカー」。タスクとスタートアップの値も消える。最後に「データ（%LOCALAPPDATA%\ROMarketTracker）も消しますか？」と聞かれる（既定は「いいえ」。`updates\` はどちらでも消える）
+- **zip からインストーラに移る**: 古いフォルダのアプリを閉じる（トレイ常駐ならトレイの「終了」）→ setup を実行 → 開いたアプリが、タスクとスタートアップの登録を新しい場所の .exe に向け直す → 古いフォルダを消す。データはそのまま使う
+- zip のアプリをやめるとき: 設定で「手動だけ」にしてから、窓を閉じる（手動だけでは、窓を閉じるとアプリが終わる）→ 展開したフォルダを消す。データが要らなければ `%LOCALAPPDATA%\ROMarketTracker` も消す
+- **困ったとき**: 起動しなくなったら、Release のページから setup を入れ直す（データは残る）
+- 入れたフォルダと zip の中には `はじめに.txt` と、同梱したソフトのライセンス文（`LICENSES\`）が入っている
 
 ## ビルド
 
-`ROMarketTracker-<版>.zip` は GitHub Actions（`.github/workflows/build-windows.yml`）が Windows の上で作る。手元の Windows に Python は要らない。PyInstaller は WSL から Windows 用の .exe を作れないため。
+`ROMarketTracker-<版>.zip` と `ROMarketTracker-setup-<版>.exe` は GitHub Actions（`.github/workflows/build-windows.yml`）が Windows の上で作る。手元の Windows に Python は要らない。PyInstaller は WSL から Windows 用の .exe を作れないため。
 
 - 「Run workflow」のボタンは、ワークフローのファイルが既定のブランチ（`main`）に入ってから出る。それまではタグを push して動かす。
-- **試しに作る**: GitHub の Actions タブ → `build-windows` → 「Run workflow」。終わったら、その実行の「Artifacts」から `ROMarketTracker-zip` をダウンロードする（zip がもう 1 段 zip に包まれている）。
-- **リリースする**: `rotracker/__init__.py` の `__version__` を上げて commit し、同じ版のタグを push する（例 `git tag v0.1.0 && git push origin v0.1.0`）。タグと `__version__` が違えば止まる。通れば、そのタグの GitHub Release に zip が付く。
+- **試しに作る**: GitHub の Actions タブ → `build-windows` → 「Run workflow」。終わったら、その実行の「Artifacts」から `ROMarketTracker-build` をダウンロードする（zip と setup が、もう 1 段 zip に包まれている）。
+- **リリースする**: `rotracker/__init__.py` の `__version__` を上げて commit し、同じ版のタグを push する（例 `git tag v0.1.0 && git push origin v0.1.0`）。タグと `__version__` が違えば止まる。通れば、そのタグの GitHub Release に setup と zip が一度に付く（下書きや pre-release にしない。アプリは `/releases/latest` を見る）。
 
-ワークフローの流れ: Windows でテスト（`python -m unittest discover -s tests`）→ `scripts/build-windows.ps1 -PythonExe <Python 3.12>`。スクリプトは、リポジトリを `%TEMP%\rotracker-build` へ `robocopy` でコピー → venv を作って `requirements-windows.txt`（版を固定）を入れる → アイコンと版情報を作る → PyInstaller（onedir）→ `はじめに.txt` とライセンス文（`LICENSES\`）を入れる → zip（`packaging/make_zip.py`。日本語のファイル名を UTF-8 で書く）→ リポジトリの `dist\` にコピー。ライセンス文が見つからない同梱パッケージが 1 つでもあれば失敗する。
+ワークフローの流れ: Windows でテスト（`python -m unittest discover -s tests`）→ `scripts/build-windows.ps1 -PythonExe <Python 3.12>`。スクリプトは、リポジトリを `%TEMP%\rotracker-build` へ `robocopy` でコピー → venv を作って `requirements-windows.txt`（版を固定）を入れる → アイコンと版情報を作る → PyInstaller（onedir）→ `はじめに.txt` とライセンス文（`LICENSES\`）を入れる → zip（`packaging/make_zip.py`。日本語のファイル名を UTF-8 で書く）→ Inno Setup 6 の `ISCC.exe` で setup（`packaging/installer.iss`。`/DAppVersion=<版>`）→ zip と setup をリポジトリの `dist\` にコピー。`ISCC.exe` は `-Iscc <path>` で渡せ、省くと `Program Files (x86)` と `Program Files` の `Inno Setup 6\` を探す。runner に Inno Setup が無ければ、ワークフローが choco で入れる。ライセンス文が見つからない同梱パッケージが 1 つでもあれば失敗する。
 
-Python 3.12 のある Windows なら、手元でも同じスクリプトで作れる（`-PythonExe` を省くと `py -3.12`）: `powershell.exe -ExecutionPolicy Bypass -File scripts/build-windows.ps1`。その場合、試すのはリポジトリの `dist\` の zip を「すべて展開」したもの。`%TEMP%\rotracker-build` の下の .exe は `%TEMP%` の中にあるので「zip の中から開かれています」の案内が出て起動しない。
+Python 3.12 と Inno Setup 6 のある Windows なら、手元でも同じスクリプトで作れる（`-PythonExe` を省くと `py -3.12`）: `powershell.exe -ExecutionPolicy Bypass -File scripts/build-windows.ps1`。その場合、試すのはリポジトリの `dist\` の setup か、zip を「すべて展開」したもの。`%TEMP%\rotracker-build` の下の .exe は `%TEMP%` の中にあるので「zip の中から開かれています」の案内が出て起動しない。
+
+更新の確かめには、環境変数 `ROTRACKER_UPDATE_URL` で版の確認の先を差し替えられる（既定は `https://api.github.com/repos/rurute/ro-market-tracker/releases/latest`。差し替えたときだけ `http://` も許す）。ローカルの偽の Release で確かめる手順は `docs/windows-manual-checks.md` の「インストーラと更新（#5）」。
 
 ## 開発（WSL）
 

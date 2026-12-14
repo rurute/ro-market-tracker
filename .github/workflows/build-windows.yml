@@ -1,6 +1,6 @@
-# Build ROMarketTracker-<version>.zip on Windows.
-#   - push a tag v<version>  -> test, build, and attach the zip to a GitHub Release of that tag
-#   - Actions tab "Run workflow" -> test and build; download the zip from the run's artifacts
+# Build ROMarketTracker-<version>.zip and ROMarketTracker-setup-<version>.exe on Windows.
+#   - push a tag v<version>  -> test, build, and attach the setup and the zip to a GitHub Release of that tag
+#   - Actions tab "Run workflow" -> test and build; download both from the run's artifacts
 name: build-windows
 
 on:
@@ -49,30 +49,44 @@ jobs:
             exit 1
           }
 
+      - name: Inno Setup
+        # windows-latest ships Inno Setup 6.7.1, so this normally does nothing.
+        # verify this version exists on chocolatey before relying on it
+        run: |
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress --version 6.7.1
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+
       - name: Build
         run: powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1 -PythonExe "${{ steps.py.outputs.python-path }}"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: ROMarketTracker-zip
-          path: dist/ROMarketTracker-*.zip
+          name: ROMarketTracker-build
+          path: |
+            dist/ROMarketTracker-*.zip
+            dist/ROMarketTracker-setup-*.exe
           if-no-files-found: error
-          compression-level: 0   # already a zip
+          compression-level: 0   # a zip and a compressed setup
 
       - name: GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         # notes come from a UTF-8 file: Windows PowerShell 5.1 would mangle Japanese in arguments
-        # a re-run of the same tag replaces the zip instead of failing on "release exists"
+        # the setup and the zip are attached in one call, so /releases/latest never shows a release
+        # without the setup; a re-run of the same tag replaces both instead of failing on "release exists"
         run: |
           $ErrorActionPreference = 'Continue'   # gh's stderr must not become a terminating error
           $tag = $env:GITHUB_REF_NAME
           $zip = (Get-ChildItem dist\ROMarketTracker-*.zip | Select-Object -First 1).FullName
+          $setup = (Get-ChildItem dist\ROMarketTracker-setup-*.exe | Select-Object -First 1).FullName
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag $zip --clobber
+            gh release upload $tag $setup $zip --clobber
           } else {
-            gh release create $tag $zip --title $tag --notes-file packaging\release-notes.md
+            gh release create $tag $setup $zip --title $tag --notes-file packaging\release-notes.md
           }
           if ($LASTEXITCODE -ne 0) { exit 1 }

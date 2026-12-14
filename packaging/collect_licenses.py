@@ -3,7 +3,7 @@
 usage: python packaging/collect_licenses.py <output dir>
 
 Writes <package>.txt for each runtime package (and its dependencies), plus python.txt,
-pyinstaller.txt (bootloader exception) and chartjs.txt. Exits 1 if a shipped package has
+pyinstaller.txt (bootloader exception), chartjs.txt and ro-market-tracker.txt (this app's own LICENSE). Exits 1 if a shipped package has
 no licence file.
 """
 import re
@@ -95,6 +95,7 @@ def main(argv: list) -> int:
     extras = {
         "python.txt": Path(sys.base_prefix) / "LICENSE.txt",
         "chartjs.txt": HERE / "chartjs-LICENSE.txt",
+        "ro-market-tracker.txt": HERE.parent / "LICENSE",
     }
     pyi = [(rel, p) for rel, p in licence_files(metadata.distribution("pyinstaller")) if rel.endswith("COPYING.txt")]
     if pyi:

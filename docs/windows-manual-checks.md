@@ -4,7 +4,7 @@
 
 ## 準備
 
-1. GitHub Actions の `build-windows` を動かす（README の「ビルド」。`main` に入る前はテスト用のタグで）。Windows でのテストとビルドが通ったことを確かめ、Artifacts の `ROMarketTracker-zip`（#5 からは `ROMarketTracker-build`）をダウンロードする。中の `ROMarketTracker-0.1.0.zip` の大きさを書き留める。
+1. GitHub Actions の `build-windows` を動かす（`docs/development.md` の「ビルド」。`main` に入る前はテスト用のタグで）。Windows でのテストとビルドが通ったことを確かめ、Artifacts の `ROMarketTracker-zip`（#5 からは `ROMarketTracker-build`）をダウンロードする。中の `ROMarketTracker-0.1.0.zip` の大きさを書き留める。
 2. 確かめるのは、その zip を展開したもの。
 
 ## 確認する項目

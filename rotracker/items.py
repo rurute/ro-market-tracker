@@ -113,6 +113,20 @@ def remove_item(conn: sqlite3.Connection, item_id: int, now: str) -> None:
                      (now, item_id))
 
 
+def ack_gaps(conn: sqlite3.Connection, item_id: int, run_id: int) -> None:
+    """The person has seen this item's gap warnings up to fetch_runs.id `run_id`.
+
+    Never moves back, and never past the item's newest run: that would hide warnings still to come.
+    """
+    if get_item(conn, item_id) is None:
+        raise ItemNotFound(item_id)
+    with conn:
+        conn.execute(
+            "UPDATE items SET gap_ack_run_id = MAX(COALESCE(gap_ack_run_id, 0), "
+            "MIN(?, (SELECT COALESCE(MAX(id), 0) FROM fetch_runs WHERE item_id = items.item_id))) "
+            "WHERE item_id = ?", (run_id, item_id))
+
+
 def pause_stale(conn: sqlite3.Connection, now: str) -> list[int]:
     rows = conn.execute(
         "SELECT item_id, last_viewed_at FROM items WHERE status='active' "

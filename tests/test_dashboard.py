@@ -4,7 +4,7 @@ from pathlib import Path
 
 from rotracker.dashboard import build_dashboard, item_payload
 from rotracker.db import RunRecord, connect, insert_trades, record_run
-from rotracker.items import ItemNotFound, add_item, remove_item
+from rotracker.items import ItemNotFound, ack_gaps, add_item, remove_item
 from rotracker.normalize import assign_trade_keys, normalize_trade
 from tests.helpers import fixture_rows
 
@@ -67,7 +67,8 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(item["trades"], [])
         self.assertIsNone(item["last_success_at"])
         self.assertEqual(item["last_status"], "error")
-        self.assertEqual(item["problems"], [{"at": "2026-12-13T11:00:00", "kind": "error", "detail": "boom"}])
+        self.assertEqual(item["problems"], [
+            {"id": 1, "at": "2026-12-13T11:00:00", "kind": "error", "detail": "boom", "open": True}])
 
     def test_items_name_wins(self):
         load_items(self.conn, 25865)
@@ -80,6 +81,50 @@ class DashboardTest(unittest.TestCase):
         record_run(self.conn, run("2026-12-07T12:00:00", 1, status="error", error="recent"))
         problems = self.item(build_dashboard(self.conn, NOW), 1)["problems"]
         self.assertEqual([p["detail"] for p in problems], ["recent"])
+
+    def open_flags(self, item_id=1):
+        return [(p["kind"], p["open"]) for p in item_payload(self.conn, item_id, NOW)["problems"]]
+
+    def test_failure_is_open_until_the_next_success(self):
+        add_item(self.conn, 1, None, "2026-12-01T00:00:00")
+        record_run(self.conn, run("2026-12-13T08:00:00", 1))
+        record_run(self.conn, run("2026-12-13T09:00:00", 1, status="error", error="503"))
+        self.assertEqual(self.open_flags(), [("error", True)])
+        record_run(self.conn, run("2026-12-13T10:00:00", 2))  # another item's success changes nothing
+        self.assertEqual(self.open_flags(), [("error", True)])
+        record_run(self.conn, run("2026-12-13T11:00:00", 1))
+        self.assertEqual(self.open_flags(), [("error", False)])  # kept as history
+
+    def test_failure_recorded_at_the_success_time_is_not_open(self):
+        # run_job adds an error run when something raises after the trades were stored.
+        add_item(self.conn, 1, None, "2026-12-01T00:00:00")
+        record_run(self.conn, run("2026-12-13T09:00:00", 1))
+        record_run(self.conn, run("2026-12-13T09:00:00", 1, status="error", error="unexpected"))
+        self.assertEqual(self.open_flags(), [("error", False)])
+
+    def test_failure_of_a_paused_or_since_resumed_item_is_not_open(self):
+        add_item(self.conn, 1, None, "2026-12-01T00:00:00")
+        record_run(self.conn, run("2026-12-13T09:00:00", 1, status="error", error="503"))
+        for sql, expected in (("status = 'paused'", False),
+                              ("status = 'active', resumed_at = '2026-12-13T10:00:00'", False),
+                              ("resumed_at = '2026-12-13T08:00:00'", True)):
+            with self.subTest(sql=sql):
+                self.conn.execute(f"UPDATE items SET {sql} WHERE item_id = 1")
+                self.conn.commit()
+                self.assertEqual(self.open_flags(), [("error", expected)])
+
+    def test_gap_is_open_until_acknowledged(self):
+        add_item(self.conn, 1, None, "2026-12-01T00:00:00")
+        record_run(self.conn, run("2026-12-13T08:00:00", 1, gap="possible_gap"))
+        record_run(self.conn, run("2026-12-13T09:00:00", 1, gap="ambiguous_boundary"))
+        record_run(self.conn, run("2026-12-13T10:00:00", 1))
+        self.assertEqual(self.open_flags(), [("ambiguous_boundary", True), ("possible_gap", True)])
+        ack_gaps(self.conn, 1, 1)
+        self.assertEqual(self.open_flags(), [("ambiguous_boundary", True), ("possible_gap", False)])
+        ack_gaps(self.conn, 1, 2)
+        self.assertEqual(self.open_flags(), [("ambiguous_boundary", False), ("possible_gap", False)])
+        record_run(self.conn, run("2026-12-13T11:00:00", 1, gap="possible_gap"))
+        self.assertEqual(self.open_flags()[0], ("possible_gap", True))
 
     def test_removed_items_excluded_and_order(self):
         add_item(self.conn, 30, None, "2026-12-01T00:00:00")

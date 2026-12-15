@@ -47,6 +47,7 @@ button { font: inherit; color: inherit; }
 #status-detail summary { cursor: pointer; color: var(--muted); font-size: 15px; }
 #status-detail details[open] { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; }
 #status-detail table { border-collapse: collapse; margin-top: 6px; font-size: 15px; }
+#status-detail .ack { padding: 2px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); cursor: pointer; }
 #status-detail td, #status-detail th { padding: 3px 16px 3px 0; text-align: left; font-weight: normal; vertical-align: top; }
 
 /* tiles */

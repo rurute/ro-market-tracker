@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS items (
   item_id INTEGER PRIMARY KEY, name TEXT, status TEXT NOT NULL,
   added_at TEXT NOT NULL, last_viewed_at TEXT, paused_at TEXT, removed_at TEXT, resumed_at TEXT,
   last_attempt_at TEXT, last_attempt_ok INTEGER, last_success_at TEXT, interval_hours REAL,
-  next_due_at TEXT, fetching_until REAL, fetching_holder TEXT, rate_per_hour REAL);
+  next_due_at TEXT, fetching_until REAL, fetching_holder TEXT, rate_per_hour REAL, gap_ack_run_id INTEGER);
 CREATE TABLE IF NOT EXISTS search_cache (query TEXT PRIMARY KEY, results TEXT NOT NULL, searched_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS job_runs (id INTEGER PRIMARY KEY, started_at TEXT NOT NULL, card_priced INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS request_slot (id INTEGER PRIMARY KEY CHECK (id = 1), holder TEXT, expires_at REAL, next_allowed_at REAL);
@@ -96,7 +96,8 @@ def connect(path: Path) -> sqlite3.Connection:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(_SCHEMA)
-        _migrate_fetch_runs(conn)
+        _add_column(conn, "fetch_runs", "source", "TEXT NOT NULL DEFAULT 'job'")
+        _add_column(conn, "items", "gap_ack_run_id", "INTEGER")
         _migrate(conn)
     except BaseException:
         conn.close()
@@ -104,17 +105,17 @@ def connect(path: Path) -> sqlite3.Connection:
     return conn
 
 
-def _migrate_fetch_runs(conn: sqlite3.Connection) -> None:
-    def has_source() -> bool:
-        return any(r[1] == "source" for r in conn.execute("PRAGMA table_info(fetch_runs)"))
+def _add_column(conn: sqlite3.Connection, table: str, column: str, sql_type: str) -> None:
+    def present() -> bool:
+        return any(r[1] == column for r in conn.execute(f"PRAGMA table_info({table})"))
 
-    if has_source():
+    if present():
         return
     try:
-        conn.execute("ALTER TABLE fetch_runs ADD COLUMN source TEXT NOT NULL DEFAULT 'job'")
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type}")
         conn.commit()
     except sqlite3.OperationalError:
-        if not has_source():  # not a duplicate-column race with another process
+        if not present():  # not a duplicate-column race with another process
             raise
 
 

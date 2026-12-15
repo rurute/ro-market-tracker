@@ -10,7 +10,7 @@ from unittest import mock
 from urllib.parse import quote
 
 import rotracker
-from rotracker.db import connect
+from rotracker.db import RunRecord, connect, record_run
 from rotracker.items import add_item, get_item
 from rotracker.server import AppHooks, make_server
 from rotracker.slot import RequestSlot
@@ -358,6 +358,23 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.get.calls, [])
         self.assertEqual(self.post("/api/items/abc/open")[0], 404)
         self.assertEqual(self.post("/api/items/0/open")[0], 404)
+
+    def test_ack_gaps(self):
+        c = self.db_conn()
+        add_item(c, ITEM, None, "2026-12-01T00:00:00")
+        record_run(c, RunRecord("2026-12-13T09:00:00", ITEM, "ok", 1000, 1000, 0, "possible_gap", None))
+        path = f"/api/items/{ITEM}/ack-gaps"
+        for bad in ({}, {"run_id": 0}, {"run_id": "1"}, {"run_id": True}, {"run_id": 2**63}):
+            with self.subTest(body=bad):
+                self.assertEqual(self.post(path, bad)[0], 400)
+        self.assertEqual(self.json("POST", path, {"run_id": 1})[0], 403)
+        self.assertEqual(self.post(f"/api/items/{OTHER}/ack-gaps", {"run_id": 1})[0], 404)
+        self.assertIsNone(get_item(c, ITEM)["gap_ack_run_id"])
+        status, data = self.post(path, {"run_id": 1})
+        self.assertEqual(status, 200)
+        self.assertEqual([(p["id"], p["open"]) for p in data["item"]["problems"]], [(1, False)])
+        self.assertEqual(get_item(c, ITEM)["last_viewed_at"], "2026-12-01T00:00:00")
+        self.assertEqual(self.get.calls, [])
 
     def test_open_fetches_and_resumes_paused(self):
         c = self.db_conn()

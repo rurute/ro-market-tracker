@@ -47,6 +47,9 @@
     addFirst: "検索から追加してください",
     addOrResume: "検索から追加するか、停止中のアイテムを押して再開してください",
     neverFetched: "まだ取得していません",
+    gapWarn: "取引が抜けたかもしれないアイテムがあります",
+    ackGaps: "確認した",
+    ackFailed: "確認したことを保存できませんでした",
     jobStale: "定期実行が止まっていないか確認してください",
     scheduleHint: "定期実行が 3 時間ごとのままかもしれません。定期取得の登録を確かめてください",
     scheduleHintApp: "定期実行が 3 時間ごとのままかもしれません。設定で、タスクスケジューラを選び直してください",
@@ -128,6 +131,10 @@
   // Items removed on this page: a late /open or add reply for them must not bring the tile back.
   const removedIds = new Set();
 
+  // Not resolved yet: failures until the next success, gaps until acknowledged.
+  const openFailures = (item) => item.problems.filter((p) => p.open && p.kind === "error");
+  const openGaps = (item) => item.problems.filter((p) => p.open && p.kind !== "error");
+
   function buildModel(item, previous) {
     const distinct = (idx) => [...new Set(item.trades.map((t) => t[idx]))].sort((a, b) => a - b);
     const groups = GROUPS.map(([key, label, idx, fmt]) => ({ key, label, fmt, values: distinct(idx) })).filter((g) => g.values.length > 1);
@@ -148,7 +155,8 @@
     return {
       item, groups, combos, filters,
       historyStart: item.trades.length ? item.trades[0][I.date].slice(0, 10) : null,
-      warn: item.alert ? "err" : item.problems.length ? "warn" : null,
+      // An open failure can exist without the alert: a run that failed before it reached the items table.
+      warn: item.alert || openFailures(item).length ? "err" : openGaps(item).length ? "warn" : null,
       pending: false, // a request for this item is under way ("更新中…")
       note: null, // { text, cls } shown in the detail heading after a request
     };
@@ -349,6 +357,26 @@
     renderAll();
   }
 
+  // Acknowledges the gaps shown in this row, not ones recorded since the page was loaded.
+  async function ackGaps(id, runId) {
+    let r = null;
+    try {
+      r = await api(`/api/items/${id}/ack-gaps`, { method: "POST", body: { run_id: runId } });
+    } catch (e) {
+      r = null;
+    }
+    if (!r || !r.ok) {
+      window.alert(`${T.ackFailed}（${(r && r.body && r.body.error) || "サーバーに接続できませんでした"}）`);
+      return;
+    }
+    const idx = models.findIndex((x) => x.item.item_id === id);
+    if (idx < 0) return; // removed while the request ran
+    const { pending, note } = models[idx];
+    models[idx] = Object.assign(buildModel(r.body.item, models[idx]), { pending, note });
+    renderAll();
+    reload(); // a dashboard reply already on its way may still hold the old state
+  }
+
   // ---- header and fetch status ---------------------------------------------
   function renderTop() {
     const top = document.getElementById("top");
@@ -357,7 +385,7 @@
     const level = data.job_stale || models.some((m) => m.warn === "err") ? "err" : models.some((m) => m.warn) ? "warn" : "ok";
     const msg = data.job_stale ? `● ${T.jobStale}`
       : level === "err" ? "● 取得に失敗しているアイテムがあります"
-      : level === "warn" ? "● 直近 7 日に問題が記録されたアイテムがあります"
+      : level === "warn" ? `● ${T.gapWarn}`
       : data.job_last_run_at && firstActive() ? "● 全アイテム取得 OK"
       : null;
     const parts = [el("h1", {}, "RO Market Tracker"), searchBox,
@@ -372,7 +400,7 @@
       }, gearIcon())];
     top.append(...parts.filter((p) => p != null));
     if (typing) searchInput.focus(); // re-adding the box blurred it (a reload may run while typing)
-    renderStatusDetail(level);
+    renderStatusDetail();
   }
 
   // ---- updates (spec §3) ------------------------------------------------------
@@ -559,36 +587,43 @@
     if (settings.error) box.append(el("div", { class: "state err" }, `● ${settings.error}`));
   }
 
-  // One item's fetch status: [last success, its problems in the last 7 days]; shared by the
-  // fetch-status table and the popup.
-  function statusCells(m) {
+  // One item's fetch status: [last success, the given problems]. The fetch-status table passes the
+  // open ones, the popup all of the last 7 days.
+  function statusCells(m, problems) {
     const it = m.item;
     const last = it.last_success_at ? it.last_success_at.replace("T", " ") : "なし";
     const paused = it.status === "paused";
     const note = (paused ? `（${T.paused}）` : it.overdue ? "（期限を過ぎても更新なし）" : "") + (it.last_status === "error" ? "（直近は失敗）" : "");
     const lastCell = el("span", { class: it.alert ? "err" : "" }, last + note);
     const probs = el("div", { class: "probs" });
-    if (!it.problems.length) probs.append("なし");
-    for (const p of it.problems.slice(0, 5)) {
+    if (!problems.length) probs.append("なし");
+    for (const p of problems.slice(0, 5)) {
       probs.append(el("div", { class: p.kind === "error" ? "err" : "warn" }, `${p.at.replace("T", " ")} ${KIND_LABEL[p.kind] || p.kind}${p.detail ? "（" + p.detail + "）" : ""}`));
     }
-    if (it.problems.length > 5) probs.append(el("div", { class: "muted" }, `ほか ${it.problems.length - 5} 件`));
+    if (problems.length > 5) probs.append(el("div", { class: "muted" }, `ほか ${problems.length - 5} 件`));
     return [lastCell, probs];
   }
 
-  // Shown only when something is wrong (the header says so); all OK: nothing (#18).
-  function renderStatusDetail(level) {
+  // Only the items with a warning, and only what is still open; all OK: nothing (#18).
+  function renderStatusDetail() {
     const box = document.getElementById("status-detail");
     box.textContent = "";
-    if (!models.length || level === "ok") return;
+    const warned = models.filter((m) => m.warn);
+    if (!warned.length) return;
     const det = el("details", {}, el("summary", {}, "取得の状態"));
     det.open = true;
-    const table = el("table", {}, el("tr", {}, el("th", {}, "アイテム"), el("th", {}, "最終成功"), el("th", {}, "直近 7 日の問題")));
-    for (const m of models) {
-      const [lastCell, probs] = statusCells(m);
+    const table = el("table", {}, el("tr", {}, el("th", {}, "アイテム"), el("th", {}, "最終成功"), el("th", {}, "問題"), el("th", {}, "")));
+    for (const m of warned) {
+      const gaps = openGaps(m.item);
+      // Gaps first: the list is cut at 5, and the button must not acknowledge a gap it does not show.
+      const [lastCell, probs] = statusCells(m, [...gaps, ...openFailures(m.item)]);
       const paused = m.item.status === "paused";
       if (paused && !m.item.alert) lastCell.className = "muted";
-      table.append(el("tr", {}, el("td", {}, m.item.name), el("td", {}, lastCell), el("td", {}, probs)));
+      const ack = gaps.length ? el("button", {
+        type: "button", class: "ack", "aria-label": `${m.item.name}: ${T.ackGaps}`,
+        onclick: () => ackGaps(m.item.item_id, Math.max(...gaps.map((p) => p.id))),
+      }, T.ackGaps) : null;
+      table.append(el("tr", {}, el("td", {}, m.item.name), el("td", {}, lastCell), el("td", {}, probs), el("td", {}, ack)));
     }
     det.append(table);
     box.append(det);
@@ -1023,7 +1058,7 @@
     }
     const combos = comboTable(m);
     if (combos) box.append(combos);
-    const [last, probs] = statusCells(m);
+    const [last, probs] = statusCells(m, m.item.problems);
     box.append(el("div", { class: "istatus small muted" },
       el("div", {}, `最終成功 `, last, `　直近 7 日の問題 ${m.item.problems.length ? `${m.item.problems.length} 件` : "なし"}`),
       m.item.problems.length ? probs : null));

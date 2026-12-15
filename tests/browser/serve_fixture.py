@@ -1,6 +1,6 @@
 """Serve the dashboard against a temporary DB and a fake official site, for browser checks.
 
-Run: python3 tests/browser/serve_fixture.py --port 8799 [--all-paused] [--many] [--delay SECONDS]
+Run: python3 tests/browser/serve_fixture.py --port 8799 [--all-paused] [--many] [--problems] [--delay SECONDS]
     [--mode tray|scheduler|manual [--fail-switch] [--update ready|ready-failed|notify|downloading|error|uptodate]]
 """
 import argparse
@@ -8,6 +8,7 @@ import json
 import sys
 import tempfile
 import time
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
@@ -15,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from rotracker.acquire import attempt_item  # noqa: E402
-from rotracker.db import connect  # noqa: E402
+from rotracker.db import RunRecord, connect, record_run  # noqa: E402
 from rotracker.items import add_item  # noqa: E402
 from rotracker.server import AppHooks, make_server  # noqa: E402
 from tests.helpers import FIXTURES, SEARCH_PREFIX, TRIS_CARD_ID, FixtureGet  # noqa: E402
@@ -79,6 +80,13 @@ def seed(db_path, all_paused, overdue=False, many=None):
                              [(PAUSED_AT, i) for i in paused])
 
 
+def seed_problems(db_path):
+    with closing(connect(db_path)) as conn:
+        for item_id, gap in ((SEEDS[0][0], "possible_gap"), (SEEDS[1][0], "none")):
+            record_run(conn, RunRecord("2026-12-13T11:40:00", item_id, "error", 0, 0, 0, "none", "HTTP Error 503"))
+            record_run(conn, RunRecord("2026-12-13T11:45:00", item_id, "ok", 1000, 9, 0, gap, None))
+
+
 def fake_hooks(mode, fail_switch, update=None):
     """AppHooks that remember the settings in memory, for browser checks."""
     state = {"mode": mode, "autostart": False}
@@ -126,6 +134,8 @@ def main():
     p.add_argument("--all-paused", action="store_true")
     p.add_argument("--delay", type=float, default=2.0, help="seconds each fake trade fetch takes")
     p.add_argument("--overdue", action="store_true", help="make the first item overdue")
+    p.add_argument("--problems", action="store_true",
+                   help="first item: a resolved failure and a possible gap; second: a resolved failure only")
     p.add_argument("--many", action="store_true", help="add 17 dummy items (20 in all)")
     p.add_argument("--mode", choices=["tray", "scheduler", "manual"], help="attach fake app hooks in this mode")
     p.add_argument("--fail-switch", action="store_true", help="with --mode: every settings change fails")
@@ -138,6 +148,8 @@ def main():
         db_path = Path(tmp) / "market.db"
         many = many_items() if args.many else None
         seed(db_path, args.all_paused, args.overdue, many)
+        if args.problems:
+            seed_problems(db_path)
         extra = {i: b for i, (_, b) in (many or {}).items()}
         server = make_server(db_path, args.port, get=SlowGet(args.delay, extra), now=lambda: NOW,
                              slot_kwargs={"gap": 0},

@@ -39,17 +39,27 @@ def item_payload(conn: sqlite3.Connection, item_id: int, now: str, fetch_mode: s
         "SELECT status FROM fetch_runs WHERE item_id = ? ORDER BY run_started_at DESC, id DESC LIMIT 1",
         (item_id,),
     ).fetchone()
+    # "open" problems are the ones still worth a warning: a failure until the next success (and, as in
+    # item_alert, only while the item is tracked), a gap until the person acknowledges it (a later
+    # success does not bring the lost trades back).
+    def failure_open(at: str) -> bool:
+        return (row["status"] == "active" and (last_success is None or at > last_success)
+                and (row["resumed_at"] is None or at >= row["resumed_at"]))
+
     problems = []
     for r in conn.execute(
-        "SELECT run_started_at, status, gap, error, received FROM fetch_runs "
+        "SELECT id, run_started_at, status, gap, error, received FROM fetch_runs "
         "WHERE item_id = ? AND run_started_at >= ? AND (status != 'ok' OR gap != 'none') "
         "ORDER BY run_started_at DESC, id DESC",
         (item_id, since),
     ):
         if r["status"] != "ok":
-            problems.append({"at": r["run_started_at"], "kind": "error", "detail": r["error"] or ""})
+            problems.append({"id": r["id"], "at": r["run_started_at"], "kind": "error",
+                             "detail": r["error"] or "", "open": failure_open(r["run_started_at"])})
         else:
-            problems.append({"at": r["run_started_at"], "kind": r["gap"], "detail": f"received {r['received']}"})
+            problems.append({"id": r["id"], "at": r["run_started_at"], "kind": r["gap"],
+                             "detail": f"received {r['received']}",
+                             "open": r["id"] > (row["gap_ack_run_id"] or 0)})
     overdue = (fetch_mode != "manual" and item_overdue(
         row["last_success_at"], row["interval_hours"], row["added_at"], row["resumed_at"], now))
     alert = item_alert(

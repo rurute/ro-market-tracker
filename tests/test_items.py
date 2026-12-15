@@ -6,7 +6,7 @@ from pathlib import Path
 from rotracker.config import ConfigError
 from rotracker.db import RunRecord, connect, record_run
 from rotracker.items import (
-    ItemNotFound, ItemRemoved, add_item, due_items, get_item,
+    ItemNotFound, ItemRemoved, ack_gaps, add_item, due_items, get_item,
     import_config_if_empty, list_items, open_item, pause_stale, remove_item,
 )
 
@@ -29,6 +29,20 @@ class ItemsTest(unittest.TestCase):
             text = "items:\n" + "".join(f"  - id: {i}\n    memo: m{i}\n" for i in ids)
         p.write_text(text, encoding="utf-8")
         return p
+
+    def test_ack_gaps_never_goes_back_or_past_the_item_runs(self):
+        conn = self.conn
+        add_item(conn, 1, None, NOW)
+        for item_id in (1, 1, 2):  # run ids 1, 2 (item 1) and 3 (item 2)
+            record_run(conn, RunRecord(NOW, item_id, "ok", 1000, 0, 0, "possible_gap", None))
+        seen = lambda: get_item(conn, 1)["gap_ack_run_id"]
+        self.assertIsNone(seen())
+        ack_gaps(conn, 1, 999)
+        self.assertEqual(seen(), 2)
+        ack_gaps(conn, 1, 1)
+        self.assertEqual(seen(), 2)
+        with self.assertRaises(ItemNotFound):
+            ack_gaps(conn, 2, 3)
 
     def test_import_keeps_order_and_fills_from_fetch_runs(self):
         conn = self.conn

@@ -18,7 +18,7 @@ from rotracker.api import http_get
 from rotracker.dashboard import build_dashboard, item_payload
 from rotracker.db import connect
 from rotracker.fetch import now_jst
-from rotracker.items import ItemNotFound, ItemRemoved, add_item, open_item, remove_item
+from rotracker.items import ItemNotFound, ItemRemoved, ack_gaps, add_item, open_item, remove_item
 from rotracker.search import Crowded, QueryTooShort, SearchFailed, search_items
 from rotracker.settings import MODES
 
@@ -34,7 +34,7 @@ STATIC = {
 }
 MAX_BODY = 4096
 REMOVED_MESSAGE = "このアイテムは外されています。検索から追加してください"
-_ITEM_ACTION = re.compile(r"^/api/items/([1-9][0-9]{0,17})/(open|remove)$")
+_ITEM_ACTION = re.compile(r"^/api/items/([1-9][0-9]{0,17})/(open|remove|ack-gaps)$")
 
 
 @dataclass
@@ -188,6 +188,13 @@ class _Handler(BaseHTTPRequestHandler):
                 if action == "remove":
                     remove_item(conn, item_id, self.server.now())
                     self._json(200, {})
+                    return
+                if action == "ack-gaps":
+                    run_id = self._json_body().get("run_id")
+                    if type(run_id) is not int or not 0 < run_id < 2**63:
+                        raise _HTTPError(400, "run_id must be a positive integer")
+                    ack_gaps(conn, item_id, run_id)
+                    self._json(200, {"item": item_payload(conn, item_id, self.server.now(), self._fetch_mode())})
                     return
                 open_item(conn, item_id, self.server.now())
                 self._attempt_and_reply(conn, item_id)

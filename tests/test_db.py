@@ -151,6 +151,17 @@ class NewTablesTest(unittest.TestCase):
         self.assertEqual(conn.execute("SELECT source FROM fetch_runs").fetchone()[0], "job")
         conn.close()
 
+    def test_gap_ack_run_id_added_to_old_db(self):
+        conn = connect(self.path)
+        conn.execute("INSERT INTO items (item_id, status, added_at) VALUES (1, 'active', '2026-12-13T12:00:00')")
+        conn.execute("ALTER TABLE items DROP COLUMN gap_ack_run_id")  # as the versions before it made the table
+        conn.commit()
+        conn.close()
+        for _ in range(2):
+            conn = connect(self.path)
+            self.assertEqual([tuple(r) for r in conn.execute("SELECT item_id, gap_ack_run_id FROM items")], [(1, None)])
+            conn.close()
+
     def test_record_run_writes_source(self):
         conn = connect(self.path)
         record_run(conn, RunRecord("2026-12-13T12:00:00", 1, "ok", 1, 1, 0, "none", None, "screen"))

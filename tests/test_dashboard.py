@@ -197,6 +197,25 @@ class DashboardTest(unittest.TestCase):
         self.assertFalse(item_payload(self.conn, 1, NOW, fetch_mode="manual")["overdue"])
         self.assertTrue(item_payload(self.conn, 1, NOW)["overdue"])
 
+    def test_next_fetch(self):
+        add_item(self.conn, 1, None, "2026-12-01T00:00:00")
+
+        def next_fetch(due, attempt, status="active", mode="tray"):
+            with self.conn:
+                self.conn.execute("UPDATE items SET next_due_at = ?, last_attempt_at = ?, status = ?",
+                                  (due, attempt, status))
+            return item_payload(self.conn, 1, NOW, fetch_mode=mode)["next_fetch"]
+
+        tried, due = "2026-12-13T11:00:00", "2026-12-13T14:00:00"
+        for mode in ("tray", "scheduler", "manual", None):
+            with self.subTest(mode=mode):
+                self.assertEqual(next_fetch(due, tried, mode=mode), {"at": due})
+        self.assertEqual(next_fetch("2026-12-14T11:00:00", tried), {"at": "2026-12-13T17:00:00"})
+        self.assertEqual(next_fetch("2026-12-13T12:00:01", tried), {"at": "2026-12-13T12:00:01"})
+        self.assertEqual(next_fetch(NOW, tried), {"at": None})  # due: the next check fetches it
+        self.assertEqual(next_fetch(None, None), {"at": None})
+        self.assertIsNone(next_fetch(due, tried, status="paused"))
+
     def test_schedule_hint_only_scheduler_or_dev(self):
         for t in ("2026-12-13T03:00:00", "2026-12-13T06:00:00", "2026-12-13T09:00:00"):
             self.conn.execute("INSERT INTO job_runs (started_at) VALUES (?)", (t,))

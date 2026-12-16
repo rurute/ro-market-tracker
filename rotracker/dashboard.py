@@ -5,7 +5,7 @@ import sqlite3
 from datetime import datetime, timedelta
 
 from rotracker.items import ItemNotFound, get_item, list_items
-from rotracker.schedule import item_alert, item_overdue, job_stale, three_hour_schedule_suspected
+from rotracker.schedule import due_at, item_alert, item_overdue, job_stale, three_hour_schedule_suspected
 
 PROBLEM_WINDOW_DAYS = 7
 
@@ -62,6 +62,12 @@ def item_payload(conn: sqlite3.Connection, item_id: int, now: str, fetch_mode: s
                              "open": r["id"] > (row["gap_ack_run_id"] or 0)})
     overdue = (fetch_mode != "manual" and item_overdue(
         row["last_success_at"], row["interval_hours"], row["added_at"], row["resumed_at"], now))
+    # {"at": None}: already due, so the next hourly check fetches it. Decided here and not on the
+    # page, whose own generated_at is older than the reply to an open or an add.
+    next_fetch = None
+    if row["status"] == "active":
+        due = due_at(row["next_due_at"], row["last_attempt_at"])
+        next_fetch = {"at": due if due is not None and due > now else None}
     alert = item_alert(
         row["status"], row["last_attempt_ok"], row["last_attempt_at"], row["resumed_at"], overdue)
     return {
@@ -75,6 +81,7 @@ def item_payload(conn: sqlite3.Connection, item_id: int, now: str, fetch_mode: s
         "paused_at": row["paused_at"],
         "overdue": overdue,
         "alert": alert,
+        "next_fetch": next_fetch,
     }
 
 

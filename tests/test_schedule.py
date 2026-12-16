@@ -1,7 +1,7 @@
 import unittest
 
 from rotracker.schedule import (
-    guard_allows, is_due, next_interval_hours, should_pause, item_overdue,
+    due_at, guard_allows, is_due, next_interval_hours, should_pause, item_overdue,
     item_alert, job_stale, three_hour_schedule_suspected,
 )
 
@@ -18,6 +18,12 @@ class ScheduleTest(unittest.TestCase):
         self.assertTrue(is_due("2026-12-13T12:15:00", T))
         self.assertFalse(is_due("2026-12-13T12:15:01", T))
         self.assertTrue(is_due(None, T))
+
+    def test_due_at(self):
+        self.assertIsNone(due_at(None, T))
+        self.assertEqual(due_at("2026-12-13T14:00:00", None), "2026-12-13T14:00:00")
+        self.assertEqual(due_at("2026-12-13T14:00:00", "2026-12-13T11:00:00"), "2026-12-13T14:00:00")
+        self.assertEqual(due_at("2026-12-14T11:00:00", "2026-12-13T11:00:00"), "2026-12-13T17:00:00")
 
     def test_is_due_caps_an_old_long_interval(self):
         late = "2026-12-14T06:00:00"  # decided when the cap was 24 hours

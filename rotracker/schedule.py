@@ -27,14 +27,17 @@ def guard_allows(last_attempt_at, now):
     return _dt(now) - _dt(last_attempt_at) >= GUARD
 
 
+def due_at(next_due_at, last_attempt_at):
+    """When the item becomes due, or None when it may be fetched at any time."""
+    if next_due_at is None or last_attempt_at is None:
+        return next_due_at
+    # next_due_at may have been stored under a longer cap (it was 24 hours).
+    return min(next_due_at, add_hours(last_attempt_at, MAX_INTERVAL_H), key=_dt)
+
+
 def is_due(next_due_at, run_start, last_attempt_at=None):
-    if next_due_at is None:
-        return True
-    due = _dt(next_due_at)
-    if last_attempt_at is not None:
-        # next_due_at may have been stored under a longer cap (it was 24 hours).
-        due = min(due, _dt(last_attempt_at) + timedelta(hours=MAX_INTERVAL_H))
-    return due <= _dt(run_start) + DUE_SLACK
+    due = due_at(next_due_at, last_attempt_at)
+    return due is None or _dt(due) <= _dt(run_start) + DUE_SLACK
 
 
 def next_interval_hours(inserted, since, attempt_at, gap):

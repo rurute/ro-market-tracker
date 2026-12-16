@@ -378,11 +378,11 @@
   }
 
   // ---- header and fetch status ---------------------------------------------
-  // "次の取得 …" for an item's next_fetch, or null when there is none to promise: a paused item, or
+  // "次の取得 …" or "まもなく取得 …" for an item's next_fetch, or null when there is none to promise: a paused item, or
   // hourly checks that have stopped or never ran. The fetch itself comes up to an hour later (#31).
   function nextFetchText(next) {
     if (!next || data.job_stale || !data.job_last_run_at) return null;
-    if (!next.at) return "次の取得 次の確認のとき（1 時間以内）";
+    if (!next.at) return "まもなく取得（1 時間以内）";
     const sameDay = next.at.slice(0, 10) === data.generated_at.slice(0, 10);
     return `次の取得 ${sameDay ? next.at.slice(11, 16) : when(next.at)} ごろ`;
   }

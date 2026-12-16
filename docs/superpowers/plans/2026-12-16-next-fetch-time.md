@@ -39,7 +39,7 @@ def test_due_at(self):
     self.assertEqual(due_at("2026-12-14T11:00:00", "2026-12-13T11:00:00"), "2026-12-13T17:00:00")
 ```
 
-`test_dashboard.py` の `test_next_fetch`（NOW は 12:00）: 期限 14:00 → `{"at": "2026-12-13T14:00:00"}`。期限が翌日 11:00・最後の試み 11:00 → 17:00。期限 12:00 ちょうどと NULL → `{"at": None}`。停止中 → `None`。`fetch_mode="manual"` → `None`、`"tray"` → 値あり。
+`test_dashboard.py` の `test_next_fetch`（NOW は 12:00）: 期限 14:00 → `{"at": "2026-12-13T14:00:00"}`。期限が翌日 11:00・最後の試み 11:00 → 17:00。期限 12:00 ちょうどと NULL → `{"at": None}`。停止中 → `None`。`fetch_mode="manual"` でも `"tray"` と同じ値。
 
 - [ ] **Step 2:** 2 つのテストファイルを流す → FAIL
 - [ ] **Step 3:** `due_at` を作り、`is_due` から使う。`item_payload` に `next_fetch` を足す
@@ -48,15 +48,24 @@ def test_due_at(self):
 
 ### Task 2: 画面
 
-**Files:** Modify `rotracker/report_assets/report.js`（`renderTop`、`renderDetail`）、`docs/development.md:82`、`docs/windows-manual-checks.md:18`、`tests/browser/serve_fixture.py`（必要なら）
+**Files:** Modify `rotracker/report_assets/report.js`（`renderTop`、`renderDetail`、`MODE_OPTIONS`）、`README.md`、`packaging/はじめに.txt`、`docs/development.md:82`、`docs/windows-manual-checks.md:18`、`tests/browser/serve_fixture.py`（必要なら）
 
 **Interfaces:** Consumes `next_fetch`。Produces `nextFetchText(next) -> string | null`（「次の取得 …」の全体。出さないときは null）
 
 - [ ] **Step 1:** `nextFetchText` を作り、見出しとポップアップの下で使う。見出しの「最終更新」を「最終確認」にする
-- [ ] **Step 2:** 文書 2 か所の「最終更新」を「最終確認」に直し、次の取得予定にも触れる
+- [ ] **Step 2:** 「手動だけ」を「開いている間だけ」に変える（`docs/superpowers` の過去の文書を除く）。文書 2 か所の「最終更新」を「最終確認」に直し、次の取得予定にも触れる
 - [ ] **Step 3:** `serve_fixture.py`（NOW は 12/13 12:00、取得は 11:30）と playwright-cli で確かめる
-  - 既定: 見出し「最終確認 12/13 11:30 ・ 次の取得 14:30 ごろ」、ポップアップに同じ予定。停止中のトリスカードのポップアップには無し
-  - `--overdue`: 見出しが「次の確認のとき（1 時間以内）」
-  - `--mode manual` と `--all-paused`: 予定なし
-  - `/api/dashboard` の応答を書き換えて: `job_stale: true` → 予定なし。`at: "2026-12-14T01:00:00"` → 「12/14 01:00 ごろ」。`next_fetch` を消す → 例外なし
+  - 既定: 見出し「最終確認 12/13 11:30 ・ 次の取得 14:30 ごろ」、ポップアップに同じ予定。停止中のトリスカードは、`/open` の返事を遅らせている間は予定なし、返事のあと（再開して取得した）は 15:00 ごろ
+  - `--overdue`: タイルを押す前の見出しが「次の確認のとき（1 時間以内）」。`/#item-25865` で開いたポップアップも同じ
+  - `--mode manual`: 「定期取得: アプリを開いている間だけ」の隣に予定が出る。設定の名前が「開いている間だけ」。`--all-paused`: 予定なし
+  - `/api/dashboard` の応答を書き換えて: `job_stale: true` → 予定なし。追跡中の 2 つとも `at: "2026-12-14T01:00:00"` → 「12/14 01:00 ごろ」。`next_fetch` を消す → 例外なし
 - [ ] **Step 4:** テスト全部を流して commit
+
+## レビュー記録
+
+2026-12-16、fresh な Claude サブエージェントが設計書と計画を 1 回レビューした。
+
+- H: `manual` は「自動では取得しない」という前提が誤り（開いている間は毎時の確認が動く）→ HUMAN に聞き、モードの名前を「開いている間だけ」に変え、予定も出すことにした
+- D（直した）: ブラウザの確かめ方 2 件（停止中のアイテムは開くと再開する、条件の不足）
+- D（不要になった）: モード切り替え後に古い予定が残る → `manual` でも出すので該当しない
+- S（受け入れ）: 「1 時間以内」がまれに外れる → 設計書に書いた

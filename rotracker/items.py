@@ -147,6 +147,6 @@ def list_items(conn: sqlite3.Connection) -> list[sqlite3.Row]:
 
 def due_items(conn: sqlite3.Connection, run_start: str) -> list[int]:
     rows = conn.execute(
-        "SELECT item_id, next_due_at FROM items WHERE status='active' "
+        "SELECT item_id, next_due_at, last_attempt_at FROM items WHERE status='active' "
         "ORDER BY added_at, item_id").fetchall()
-    return [r["item_id"] for r in rows if is_due(r["next_due_at"], run_start)]
+    return [r["item_id"] for r in rows if is_due(r["next_due_at"], run_start, r["last_attempt_at"])]

@@ -19,10 +19,20 @@ class ScheduleTest(unittest.TestCase):
         self.assertFalse(is_due("2026-12-13T12:15:01", T))
         self.assertTrue(is_due(None, T))
 
+    def test_is_due_caps_an_old_long_interval(self):
+        late = "2026-12-14T06:00:00"  # decided when the cap was 24 hours
+        self.assertTrue(is_due(late, T, "2026-12-13T06:15:00"))
+        self.assertFalse(is_due(late, T, "2026-12-13T06:15:01"))
+        self.assertFalse(is_due(late, T, None))
+        self.assertTrue(is_due(None, T, "2026-12-13T11:00:00"))
+
+    def test_is_due_after_a_failure_waits_for_the_retry_time(self):
+        self.assertFalse(is_due("2026-12-13T14:00:00", T, "2026-12-13T11:00:00"))
+
     def test_next_interval(self):
-        self.assertEqual(next_interval_hours(100, "2026-12-13T09:00:00", T, "none"), 9)
+        self.assertEqual(next_interval_hours(200, "2026-12-13T09:00:00", T, "none"), 4.5)
         self.assertEqual(next_interval_hours(1000, "2026-12-13T09:00:00", T, "none"), 3)
-        self.assertEqual(next_interval_hours(0, "2026-12-12T12:00:00", T, "none"), 24)
+        self.assertEqual(next_interval_hours(0, "2026-12-12T12:00:00", T, "none"), 6)
         self.assertEqual(next_interval_hours(5, "2026-12-12T12:00:00", T, "possible_gap"), 3)
         self.assertEqual(next_interval_hours(5, None, T, "none"), 3)
         self.assertEqual(next_interval_hours(5, T, T, "none"), 3)

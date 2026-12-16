@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 GUARD = timedelta(hours=2, minutes=45)
 DUE_SLACK = timedelta(minutes=15)
 MIN_INTERVAL_H = 3
-MAX_INTERVAL_H = 24
+MAX_INTERVAL_H = 6
 TARGET_NEW_TRADES = 300
 PAUSE_AFTER = timedelta(days=60)
 JOB_STALE_H = 2
@@ -27,10 +27,14 @@ def guard_allows(last_attempt_at, now):
     return _dt(now) - _dt(last_attempt_at) >= GUARD
 
 
-def is_due(next_due_at, run_start):
+def is_due(next_due_at, run_start, last_attempt_at=None):
     if next_due_at is None:
         return True
-    return _dt(next_due_at) <= _dt(run_start) + DUE_SLACK
+    due = _dt(next_due_at)
+    if last_attempt_at is not None:
+        # next_due_at may have been stored under a longer cap (it was 24 hours).
+        due = min(due, _dt(last_attempt_at) + timedelta(hours=MAX_INTERVAL_H))
+    return due <= _dt(run_start) + DUE_SLACK
 
 
 def next_interval_hours(inserted, since, attempt_at, gap):

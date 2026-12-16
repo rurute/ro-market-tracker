@@ -73,7 +73,7 @@
     ["manual", "手動だけ", "アプリを開いている間だけ取得します"],
   ];
   // Same wording as the README: the hourly run only fetches the items whose next time has come.
-  const MODE_NOTE = "取得するかどうかを 1 時間ごとに確かめ、次の取得の時刻が来たアイテムだけを取得します（間隔はアイテムごとに 3〜24 時間）";
+  const MODE_NOTE = "取得するかどうかを 1 時間ごとに確かめ、次の取得の時刻が来たアイテムだけを取得します（間隔はアイテムごとに 3〜6 時間）";
   const NOTE_TEXT = { busy: T.busy, crowded: T.crowded };
 
   function el(tag, attrs, ...children) {

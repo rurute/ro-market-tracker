@@ -121,7 +121,7 @@ class AttemptTest(unittest.TestCase):
         self.assertEqual(out.run.inserted, 100)
         r = get_item(self.conn, ITEM)
         self.assertEqual((r["last_success_at"], r["interval_hours"], r["next_due_at"]),
-                         ("2026-12-13T15:00:00", 9.0, "2026-12-14T00:00:00"))
+                         ("2026-12-13T15:00:00", 6.0, "2026-12-13T21:00:00"))
         self.assertAlmostEqual(r["rate_per_hour"], 100 / 3)
 
     def test_failure_sets_due_3h_later_and_keeps_interval(self):
@@ -133,7 +133,7 @@ class AttemptTest(unittest.TestCase):
         r = get_item(self.conn, ITEM)
         self.assertEqual((r["last_attempt_at"], r["last_attempt_ok"], r["next_due_at"]),
                          ("2026-12-14T00:00:00", 0, "2026-12-14T03:00:00"))
-        self.assertEqual((r["interval_hours"], r["last_success_at"]), (9.0, "2026-12-13T15:00:00"))
+        self.assertEqual((r["interval_hours"], r["last_success_at"]), (6.0, "2026-12-13T15:00:00"))
         self.assertAlmostEqual(r["rate_per_hour"], 100 / 3)
         self.assertEqual(r["fetching_holder"], None)
 
@@ -150,7 +150,7 @@ class AttemptTest(unittest.TestCase):
                       interval_hours=3)
         self.attempt(attempt_time="2026-12-13T12:00:00", get=FixtureGet({ITEM: new_rows(100)}))
         r = get_item(self.conn, ITEM)
-        self.assertEqual((r["interval_hours"], r["next_due_at"]), (9.0, "2026-12-13T21:00:00"))
+        self.assertEqual((r["interval_hours"], r["next_due_at"]), (6.0, "2026-12-13T18:00:00"))
         self.assertAlmostEqual(r["rate_per_hour"], 100 / 3)
 
     def test_slot_timeout_is_not_an_attempt(self):

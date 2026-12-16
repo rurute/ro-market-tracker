@@ -1,7 +1,7 @@
 import unittest
 
 from rotracker.schedule import (
-    due_at, guard_allows, is_due, next_interval_hours, should_pause, item_overdue,
+    due_at, guard_allows, is_due, next_check_at, next_interval_hours, should_pause, item_overdue,
     item_alert, job_stale, three_hour_schedule_suspected,
 )
 
@@ -24,6 +24,26 @@ class ScheduleTest(unittest.TestCase):
         self.assertEqual(due_at("2026-12-13T14:00:00", None), "2026-12-13T14:00:00")
         self.assertEqual(due_at("2026-12-13T14:00:00", "2026-12-13T11:00:00"), "2026-12-13T14:00:00")
         self.assertEqual(due_at("2026-12-14T11:00:00", "2026-12-13T11:00:00"), "2026-12-13T17:00:00")
+
+    def test_next_check_at(self):
+        last = "2026-12-13T11:21:07"  # checks run hourly from here; now is 12:00
+        for due, expected in (
+            (None, "2026-12-13T12:21:07"),
+            ("2026-12-13T10:00:00", "2026-12-13T12:21:07"),
+            ("2026-12-13T12:36:07", "2026-12-13T12:21:07"),  # within the 15-minute slack
+            ("2026-12-13T12:36:08", "2026-12-13T13:21:07"),
+            ("2026-12-13T14:21:07", "2026-12-13T14:21:07"),
+            ("2026-12-13T23:50:00", "2026-12-14T00:21:07"),
+        ):
+            with self.subTest(due=due):
+                self.assertEqual(next_check_at(due, last, T), expected)
+
+    def test_next_check_at_unknown_when_the_check_is_late_or_never_ran(self):
+        self.assertIsNone(next_check_at(None, "2026-12-13T11:00:00", T))
+        self.assertIsNone(next_check_at(None, "2026-12-13T10:30:00", T))
+        self.assertIsNone(next_check_at("2026-12-13T14:00:00", None, T))
+        # A late check says nothing about an item that is due later.
+        self.assertEqual(next_check_at("2026-12-13T14:00:00", "2026-12-13T10:30:00", T), "2026-12-13T14:30:00")
 
     def test_is_due_caps_an_old_long_interval(self):
         late = "2026-12-14T06:00:00"  # decided when the cap was 24 hours

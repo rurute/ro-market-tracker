@@ -1,8 +1,10 @@
 """Pure scheduling decisions. Times are naive JST ISO strings."""
+import math
 from datetime import datetime, timedelta
 
 GUARD = timedelta(hours=2, minutes=45)
 DUE_SLACK = timedelta(minutes=15)
+CHECK_EVERY = timedelta(hours=1)
 MIN_INTERVAL_H = 3
 MAX_INTERVAL_H = 6
 TARGET_NEW_TRADES = 300
@@ -38,6 +40,19 @@ def due_at(next_due_at, last_attempt_at):
 def is_due(next_due_at, run_start, last_attempt_at=None):
     due = due_at(next_due_at, last_attempt_at)
     return due is None or _dt(due) <= _dt(run_start) + DUE_SLACK
+
+
+def next_check_at(due, job_last_run_at, now):
+    """The hourly check that will fetch an item due at `due` (None: any time), counted from the last one.
+
+    None when no check has run yet, or when that check should already have run and is late.
+    """
+    if job_last_run_at is None:
+        return None
+    last = _dt(job_last_run_at)
+    checks = 1 if due is None else max(1, math.ceil((_dt(due) - DUE_SLACK - last) / CHECK_EVERY))
+    at = last + checks * CHECK_EVERY
+    return at.isoformat(timespec="seconds") if at > _dt(now) else None
 
 
 def next_interval_hours(inserted, since, attempt_at, gap):

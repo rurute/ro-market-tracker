@@ -8,3 +8,4 @@ __pycache__/
 dist/
 packaging/icon.ico
 packaging/version_info.txt
+.playwright-cli/

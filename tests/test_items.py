@@ -148,6 +148,18 @@ class ItemsTest(unittest.TestCase):
             conn.execute("UPDATE items SET status='paused' WHERE item_id=4")
         self.assertEqual(due_items(conn, NOW), [1, 2])
 
+    def test_due_items_caps_by_last_attempt(self):
+        conn = self.conn
+        add_item(conn, 1, None, T1)
+        add_item(conn, 2, None, T2)
+        with conn:
+            conn.execute("UPDATE items SET next_due_at='2026-12-14T06:00:00'")
+            conn.execute("UPDATE items SET last_attempt_at='2026-12-13T06:00:00' WHERE item_id=1")
+            # Tried an hour ago; its old success must not make it due.
+            conn.execute("UPDATE items SET last_attempt_at='2026-12-13T11:00:00', "
+                         "last_success_at='2026-12-12T00:00:00' WHERE item_id=2")
+        self.assertEqual(due_items(conn, NOW), [1])
+
 
 if __name__ == "__main__":
     unittest.main()

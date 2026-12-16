@@ -73,7 +73,7 @@
     ["manual", "手動だけ", "アプリを開いている間だけ取得します"],
   ];
   // Same wording as the README: the hourly run only fetches the items whose next time has come.
-  const MODE_NOTE = "取得するかどうかを 1 時間ごとに確かめ、次の取得の時刻が来たアイテムだけを取得します（間隔はアイテムごとに 3〜24 時間）";
+  const MODE_NOTE = "取得するかどうかを 1 時間ごとに確かめ、次の取得の時刻が来たアイテムだけを取得します（間隔はアイテムごとに 3〜6 時間）";
   const NOTE_TEXT = { busy: T.busy, crowded: T.crowded };
 
   function el(tag, attrs, ...children) {
@@ -1013,6 +1013,7 @@
       // Opened from search before this page has the item: wait for /open's reply.
       pop.hidden = false;
       delete box.dataset.item;
+      box.setAttribute("aria-label", T.updating);
       box.append(el("div", { class: "dhead" }, el("h2", {}, el("span", { class: "upd" }, T.updating)),
         el("div", { class: "pnav" }, el("button", { type: "button", class: "pclose", "data-focus": "close", title: "閉じる", "aria-label": "閉じる", onclick: () => closePopup() }, "×"))));
       return;
@@ -1020,10 +1021,12 @@
     if (!m) {
       pop.hidden = true;
       delete box.dataset.item;
+      box.removeAttribute("aria-label");
       return;
     }
     pop.hidden = false;
     box.dataset.item = String(m.item.item_id);
+    box.setAttribute("aria-label", m.item.name); // the dialog's name: not the h2, which also has the ID and status
     const sel = selectedTrades(m);
     const s = ROAgg.summarize(sel, data.generated_at, m.historyStart);
     const status = m.pending ? el("span", { class: "upd" }, T.updating)

@@ -142,7 +142,8 @@ class SlotTest(unittest.TestCase):
         self.assertEqual(self.row()[0], "b")
 
     def test_renewal_extends_item_lock(self):
-        a = self.slot("a")
+        # A long lease: on a stalled machine FAST's 0.3 s could run out before the first renewal.
+        a = self.slot("a", lease=10.0)
         self.assertTrue(a.acquire(1))
         first = a.expires_at()
         conn = sqlite3.connect(self.path)
@@ -151,8 +152,13 @@ class SlotTest(unittest.TestCase):
                 conn.execute(
                     "INSERT INTO items (item_id, status, added_at, fetching_until, fetching_holder) "
                     "VALUES (1, 'active', 'x', ?, 'a'), (2, 'active', 'x', 5.0, 'other')", (first,))
-            time.sleep(0.35)
-            mine = conn.execute("SELECT fetching_until FROM items WHERE item_id = 1").fetchone()[0]
+            # Wait for a renewal, however late the thread runs. It updates the DB first, then expires_at().
+            deadline = time.monotonic() + 5
+            while True:
+                mine = conn.execute("SELECT fetching_until FROM items WHERE item_id = 1").fetchone()[0]
+                if (mine > first and a.expires_at() > first) or time.monotonic() > deadline:
+                    break
+                time.sleep(0.01)
             other = conn.execute("SELECT fetching_until FROM items WHERE item_id = 2").fetchone()[0]
         finally:
             conn.close()

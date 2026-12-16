@@ -70,7 +70,7 @@
   const MODE_OPTIONS = [
     ["tray", "トレイ常駐", "窓を閉じてもトレイに残って取得を続けます"],
     ["scheduler", "タスクスケジューラ", "アプリを閉じていても Windows が取得を続けます"],
-    ["manual", "手動だけ", "アプリを開いている間だけ取得します"],
+    ["manual", "開いている間だけ", "窓を閉じるとアプリも終わり、次に開くまで取得しません"],
   ];
   // Same wording as the README: the hourly run only fetches the items whose next time has come.
   const MODE_NOTE = "取得するかどうかを 1 時間ごとに確かめ、次の取得の時刻が来たアイテムだけを取得します（間隔はアイテムごとに 3〜6 時間）";
@@ -378,6 +378,21 @@
   }
 
   // ---- header and fetch status ---------------------------------------------
+  // "次の取得 …" for an item's next_fetch, or null when there is none to promise: a paused item, or
+  // hourly checks that have stopped or never ran. The fetch itself comes up to an hour later (#31).
+  function nextFetchText(next) {
+    if (!next || data.job_stale || !data.job_last_run_at) return null;
+    if (!next.at) return "次の取得 次の確認のとき（1 時間以内）";
+    const sameDay = next.at.slice(0, 10) === data.generated_at.slice(0, 10);
+    return `次の取得 ${sameDay ? next.at.slice(11, 16) : when(next.at)} ごろ`;
+  }
+
+  // The earliest next_fetch of all items; one that is already due comes first.
+  function earliestFetch() {
+    const all = models.map((m) => m.item.next_fetch).filter(Boolean);
+    return all.sort((a, b) => ((a.at || "") < (b.at || "") ? -1 : 1))[0];
+  }
+
   function renderTop() {
     const top = document.getElementById("top");
     const typing = document.activeElement === searchInput;
@@ -388,12 +403,13 @@
       : level === "warn" ? `● ${T.gapWarn}`
       : data.job_last_run_at && firstActive() ? "● 全アイテム取得 OK"
       : null;
+    const next = nextFetchText(earliestFetch());
     const parts = [el("h1", {}, "RO Market Tracker"), searchBox,
       msg ? el("span", { class: `state ${level}` }, msg) : null,
       ...updateBanner(),
       data.schedule_hint ? el("span", { class: "state warn" }, `● ${data.fetch_mode === "scheduler" ? T.scheduleHintApp : T.scheduleHint}`) : null,
       data.fetch_mode === "manual" ? el("span", { class: "muted" }, T.manualOnly) : null,
-      el("span", { class: "muted" }, data.job_last_run_at ? `最終更新 ${data.job_last_run_at.slice(0, 16).replace("T", " ")}` : T.neverFetched),
+      el("span", { class: "muted" }, data.job_last_run_at ? `最終確認 ${when(data.job_last_run_at)}${next ? ` ・ ${next}` : ""}` : T.neverFetched),
       el("button", {
         type: "button", id: "gear", class: "gear", title: T.settings, "aria-label": T.settings, "aria-expanded": String(settings.open),
         onclick: toggleSettings,
@@ -1062,8 +1078,9 @@
     const combos = comboTable(m);
     if (combos) box.append(combos);
     const [last, probs] = statusCells(m, m.item.problems);
+    const next = nextFetchText(m.item.next_fetch);
     box.append(el("div", { class: "istatus small muted" },
-      el("div", {}, `最終成功 `, last, `　直近 7 日の問題 ${m.item.problems.length ? `${m.item.problems.length} 件` : "なし"}`),
+      el("div", {}, `最終成功 `, last, `${next ? `　${next}` : ""}　直近 7 日の問題 ${m.item.problems.length ? `${m.item.problems.length} 件` : "なし"}`),
       m.item.problems.length ? probs : null));
     box.scrollTop = scroll;
     if (hadFocus && !box.contains(document.activeElement)) {

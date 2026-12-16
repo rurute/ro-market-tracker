@@ -4,6 +4,8 @@
   --accent: #0969da; --up: #1a7f37; --down: #cf222e; --warn: #9a6700; --err: #cf222e;
   --lo-bg: #dafbe1; --lo-fg: #116329; --hi-bg: #ffebe9; --hi-fg: #a40e26; --mid-bg: #eef1f4; --mid-fg: #424a53;
 }
+/* The popup stops the page's scrolling: keep the scrollbar's width so the tiles do not move. */
+html { scrollbar-gutter: stable; }
 @media (prefers-color-scheme: dark) {
   :root {
     --fg: #e6edf3; --muted: #9198a1; --bg: #0d1117; --card: #161b22; --soft: #1f262e; --line: #30363d;

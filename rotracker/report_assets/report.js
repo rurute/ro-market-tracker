@@ -66,6 +66,9 @@
     downloading: (p) => `ダウンロードしています… ${p}%`,
     updReady: (v) => `更新の準備ができました v${v}`,
     updNotify: (v) => `新しい版 v${v} があります`,
+    openGithub: "GitHub のページを開く",
+    openRotool: "RO 公式ツールを開く",
+    openFailed: "開けませんでした",
   };
   const MODE_OPTIONS = [
     ["tray", "トレイ常駐", "窓を閉じてもトレイに残って取得を続けます"],
@@ -74,6 +77,12 @@
   ];
   // Same wording as the README: the hourly run only fetches the items whose next time has come.
   const MODE_NOTE = "取得するかどうかを 1 時間ごとに確かめ、次の取得の時刻が来たアイテムだけを取得します（間隔はアイテムごとに 3〜6 時間）";
+  // Same notice as the README's 注意; the MIT licence does not cover the trade data.
+  const ABOUT_LINES = [
+    "© 2026 rurute · MIT License",
+    "個人が作った非公式のツールです。ガンホー・オンライン・エンターテイメント株式会社とは関係ありません。",
+    "取引データの出どころ: RO 公式ツール（データの権利は運営会社にあります。個人での利用にとどめてください）",
+  ];
   const NOTE_TEXT = { busy: T.busy, crowded: T.crowded };
 
   function el(tag, attrs, ...children) {
@@ -510,11 +519,14 @@
 
   // ---- settings panel (Windows app) -------------------------------------------
   // `info` is the last GET /api/settings; `error`/`warnings` are shown in the panel.
-  const settings = { open: false, info: null, busy: false, error: null };
+  // `openFailed`: the last link did not open. `openSeq` numbers the attempts, so a late answer is dropped.
+  const settings = { open: false, info: null, busy: false, error: null, openFailed: false, openSeq: 0 };
 
   async function toggleSettings() {
     settings.open = !settings.open;
     settings.error = null;
+    settings.openFailed = false;
+    settings.openSeq += 1;
     const gear = document.getElementById("gear");
     if (gear) gear.setAttribute("aria-expanded", String(settings.open)); // not renderTop: keep what is typed in the search box
     if (!settings.open) {
@@ -561,6 +573,29 @@
     renderSettings();
   }
 
+  async function openAbout(target) {
+    const seq = ++settings.openSeq;
+    settings.openFailed = false;
+    renderSettings();
+    let r = null;
+    try {
+      r = await api("/api/app/open-about", { method: "POST", body: { target } });
+    } catch (e) {
+      r = null;
+    }
+    if (seq !== settings.openSeq || (r && r.ok && r.body && r.body.ok === true)) return;
+    settings.openFailed = true;
+    renderSettings();
+  }
+
+  function aboutSection() {
+    const link = (target, label) => el("button", { type: "button", class: "btn", onclick: () => openAbout(target) }, label);
+    return el("section", { class: "about" },
+      ...ABOUT_LINES.map((line) => el("div", { class: "muted" }, line)),
+      el("div", { class: "srow urow" }, link("github", T.openGithub), link("rotool", T.openRotool)),
+      settings.openFailed ? el("div", { class: "state err" }, `● ${T.openFailed}`) : null);
+  }
+
   function renderSettings() {
     const box = document.getElementById("settings");
     box.textContent = "";
@@ -594,6 +629,7 @@
       ...(info.warnings || []).map((w) => el("div", { class: "state warn" }, `● ${w}`)),
     );
     if (settings.error) box.append(el("div", { class: "state err" }, `● ${settings.error}`));
+    box.append(aboutSection());
   }
 
   // One item's fetch status: [last success, the given problems]. The fetch-status table passes the

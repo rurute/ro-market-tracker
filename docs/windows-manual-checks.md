@@ -86,3 +86,11 @@ spec `docs/superpowers/specs/2026-12-14-installer-update-design.md` の 8 で Wi
 13. **zip のアプリ**: zip を展開したものを、準備の 5 と同じく環境変数つきで開く → 「新しい版 v0.1.1 があります」と「ダウンロードのページを開く」→ 押すとブラウザが `html_url` を開く。自動では入れ替わらない（終了しても setup が動かない）。
 14. **zip から移る**: zip のアプリをタスクスケジューラのモードで使っておく → 終了 → setup で入れる → 開いたアプリでタスクの `Command` が `%LOCALAPPDATA%\Programs\ROMarketTracker\ROMarketTracker.exe` を指す。データがそのまま。
 15. **SmartScreen の出方を書き留める**: ダウンロードした setup を初めて開くとき、自動の更新（4・5）のとき、それぞれ何が出たか。
+
+## 設定パネルのリンク
+
+spec `docs/superpowers/specs/2026-12-19-about-links-design.md`。インストーラ版と zip 版の両方で確かめる。
+
+1. 歯車のボタン → パネルの一番下に「© 2026 rurute · MIT License」と非公式の注意、データの出どころが出ている。
+2. 「GitHub のページを開く」→ 普段のブラウザで `https://github.com/rurute/ro-market-tracker` が開く。アプリの窓の中のページは変わらない。
+3. 「RO 公式ツールを開く」→ 同じく `https://rotool.gungho.jp/item/` が開く。

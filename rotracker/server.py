@@ -32,6 +32,11 @@ STATIC = {
     "/assets/aggregate.js": ("aggregate.js", "application/javascript; charset=utf-8"),
     "/assets/report.css": ("report.css", "text/css; charset=utf-8"),
 }
+# Pages the settings panel may open: the request names one, the URL is always ours.
+ABOUT_URLS = {
+    "github": "https://github.com/rurute/ro-market-tracker",
+    "rotool": "https://rotool.gungho.jp/item/",
+}
 MAX_BODY = 4096
 REMOVED_MESSAGE = "このアイテムは外されています。検索から追加してください"
 _ITEM_ACTION = re.compile(r"^/api/items/([1-9][0-9]{0,17})/(open|remove|ack-gaps)$")
@@ -46,6 +51,7 @@ class AppHooks:
     set_settings: Callable[[str, bool], dict]
     show: Callable[[], None]
     open_data_dir: Callable[[], None]
+    open_about: Callable[[str], bool] | None = None  # opens one of ABOUT_URLS; False when it could not
     # Updates; None when updating is not available (e.g. no updater).
     update_status: Callable[[], dict] | None = None
     update_check: Callable[[], None] | None = None
@@ -174,6 +180,10 @@ class _Handler(BaseHTTPRequestHandler):
                 (hooks.show if path == "/api/app/show" else hooks.open_data_dir)()
             self._json(200, {"available": hooks is not None})
             return
+        if path == "/api/app/open-about":
+            self._require_tracker_header()
+            self._open_about()
+            return
         if path in ("/api/update/check", "/api/update/install", "/api/update/open-page"):
             self._require_tracker_header()
             self._update_post(path)
@@ -233,6 +243,15 @@ class _Handler(BaseHTTPRequestHandler):
             url = status().get("release_url")
             ok = bool(url) and open_url(url) is not False
             self._json(200, {"ok": ok})
+
+    def _open_about(self) -> None:
+        hooks = self.server.hooks
+        if hooks is None or hooks.open_about is None:
+            raise _HTTPError(404, "not found")
+        target = self._json_body().get("target")
+        if not isinstance(target, str) or target not in ABOUT_URLS:
+            raise _HTTPError(400, "target is invalid")
+        self._json(200, {"ok": hooks.open_about(ABOUT_URLS[target])})
 
     def _set_settings(self) -> None:
         body = self._json_body()

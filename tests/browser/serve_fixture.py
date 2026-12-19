@@ -1,7 +1,7 @@
 """Serve the dashboard against a temporary DB and a fake official site, for browser checks.
 
 Run: python3 tests/browser/serve_fixture.py --port 8799 [--all-paused] [--many] [--problems] [--delay SECONDS]
-    [--mode tray|scheduler|manual [--fail-switch] [--update ready|ready-failed|notify|downloading|error|uptodate]]
+    [--mode tray|scheduler|manual [--fail-switch] [--fail-open] [--update ready|ready-failed|notify|downloading|error|uptodate]]
 """
 import argparse
 import json
@@ -87,7 +87,7 @@ def seed_problems(db_path):
             record_run(conn, RunRecord("2026-12-13T11:45:00", item_id, "ok", 1000, 9, 0, gap, None))
 
 
-def fake_hooks(mode, fail_switch, update=None):
+def fake_hooks(mode, fail_switch, update=None, fail_open=False):
     """AppHooks that remember the settings in memory, for browser checks."""
     state = {"mode": mode, "autostart": False}
 
@@ -97,12 +97,17 @@ def fake_hooks(mode, fail_switch, update=None):
         state.update(mode=new_mode, autostart=autostart)
         return {"ok": True, "error": None, "warnings": []}
 
+    def open_about(url):
+        print(f"open-about requested: {url}", flush=True)
+        return not fail_open
+
     return AppHooks(
         fetch_mode=lambda: state["mode"],
         get_settings=lambda: {**state, "data_dir": "C:\\fixture\\ROMarketTracker", "warnings": []},
         set_settings=set_settings,
         show=lambda: None,
         open_data_dir=lambda: print("open-data-dir requested", flush=True),
+        open_about=open_about,
         **(fake_update(update) if update else {}),
     )
 
@@ -139,6 +144,7 @@ def main():
     p.add_argument("--many", action="store_true", help="add 17 dummy items (20 in all)")
     p.add_argument("--mode", choices=["tray", "scheduler", "manual"], help="attach fake app hooks in this mode")
     p.add_argument("--fail-switch", action="store_true", help="with --mode: every settings change fails")
+    p.add_argument("--fail-open", action="store_true", help="with --mode: the links in the settings panel fail")
     p.add_argument("--update", choices=["ready", "ready-failed", "notify", "downloading", "error", "uptodate"],
                    help="with --mode: fake update state")
     args = p.parse_args()
@@ -153,7 +159,7 @@ def main():
         extra = {i: b for i, (_, b) in (many or {}).items()}
         server = make_server(db_path, args.port, get=SlowGet(args.delay, extra), now=lambda: NOW,
                              slot_kwargs={"gap": 0},
-                             hooks=fake_hooks(args.mode, args.fail_switch, args.update) if args.mode else None)
+                             hooks=fake_hooks(args.mode, args.fail_switch, args.update, args.fail_open) if args.mode else None)
         print(f"serving http://localhost:{args.port}/ (db {db_path})", flush=True)
         try:
             server.serve_forever()

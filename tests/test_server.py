@@ -170,6 +170,35 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.post("/api/app/open-data-dir"), (200, {"available": True}))
         self.assertEqual(self.calls, ["show", "open_dir"])
 
+    def about_hooks(self, ok=True):
+        hooks = self.make_hooks()
+        hooks.open_about = lambda url: self.calls.append(("about", url)) or ok
+        return hooks
+
+    def test_open_about_opens_fixed_urls(self):
+        self.restart(hooks=self.about_hooks())
+        for target in ("github", "rotool"):
+            self.assertEqual(self.post("/api/app/open-about", {"target": target}), (200, {"ok": True}))
+        self.assertEqual(self.calls, [("about", "https://github.com/rurute/ro-market-tracker"),
+                                      ("about", "https://rotool.gungho.jp/item/")])
+
+    def test_open_about_bad_target(self):
+        self.restart(hooks=self.about_hooks())
+        for body in ({}, {"target": "https://example.com/"}, {"target": []}, {"target": None}, {"target": 1}):
+            self.assertEqual(self.post("/api/app/open-about", body)[0], 400, body)
+        self.assertEqual(self.calls, [])
+
+    def test_open_about_requires_header(self):
+        self.restart(hooks=self.about_hooks())
+        self.assertEqual(self.json("POST", "/api/app/open-about", {"target": "github"})[0], 403)
+        self.assertEqual(self.calls, [])
+
+    def test_open_about_failure(self):
+        self.restart(hooks=self.about_hooks(ok=False))
+        self.assertEqual(self.post("/api/app/open-about", {"target": "github"}), (200, {"ok": False}))
+
+    def test_open_about_without_hooks(self):
+        self.assertEqual(self.post("/api/app/open-about", {"target": "github"})[0], 404)
 
     def update_hooks(self, install=None, status=None):
         hooks = self.make_hooks()

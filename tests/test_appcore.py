@@ -408,6 +408,22 @@ class InstallUpdateTests(UpdateBase):
         self.assertIsNone(h.update_install)
         self.assertIsNone(h.open_url)
 
+    def test_open_about_without_updater(self):
+        c = self.ctl()
+        urls = []
+        c.open_url = urls.append
+        self.assertTrue(c.hooks().open_about("https://example.com/a"))
+        self.assertEqual(urls, ["https://example.com/a"])
+
+    def test_open_about_error_is_false(self):
+        c = self.ctl()
+        c.open_url = mock.Mock(side_effect=OSError("no handler"))
+        with self.assertLogs("rotracker", "WARNING"):
+            self.assertFalse(c.hooks().open_about("https://example.com/a"))
+
+    def test_open_about_without_opener(self):
+        self.assertFalse(self.ctl().hooks().open_about("https://example.com/a"))
+
 
 class FinalInstallTests(UpdateBase):
     def test_final_install_on_user_quit(self):

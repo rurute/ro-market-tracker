@@ -154,11 +154,23 @@ class AppController:
             set_settings=self._set_settings,
             show=self.show,
             open_data_dir=lambda: self.open_dir(self.paths.data_dir),
+            open_about=self.open_about_page,
             update_status=u.status if u is not None else None,
             update_check=self.check_update if u is not None else None,
             update_install=self.install_update if u is not None else None,
             open_url=self.open_release_page if u is not None else None,
         )
+
+    def open_about_page(self, url: str) -> bool:
+        """Open a page linked from the settings panel; works without the updater."""
+        if self.open_url is None:
+            return False
+        try:
+            self.open_url(url)
+        except Exception as e:
+            log.warning("cannot open %s: %s", url, e)
+            return False
+        return True
 
     # ---- updates ----
 

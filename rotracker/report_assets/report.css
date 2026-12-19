@@ -178,7 +178,8 @@ table.list tr.foldrow .fold { margin: 0; border: 0; border-radius: 0; }
 #settings .scol + .scol { border-left: 1px solid var(--line); }
 #settings .scol h4 { margin: 0 0 2px; font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: .04em; }
 #settings .snote { font-size: 13px; }
-#settings .about { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--line); margin-top: 4px; padding-top: 10px; font-size: 13px; }
+#settings .about { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--line); margin-top: 4px; padding-top: 10px; }
+#settings .about > .muted { font-size: 13px; }
 #settings .scol .urow { margin-top: 0; }
 @media (max-width: 800px) {
   #settings .scols { grid-template-columns: 1fr; }

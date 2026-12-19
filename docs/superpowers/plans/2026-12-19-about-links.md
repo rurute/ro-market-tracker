@@ -109,8 +109,8 @@ def test_open_about_without_opener(self):
 - [ ] **Step 1:** `serve_fixture.py` の `fake_hooks` に `open_about` を足す。呼ばれたら `open-about requested: <url>` を出して True を返す。`--fail-open`（`--mode` と一緒に使う）を付けると False を返す。先頭の使い方の説明にも足す。
 - [ ] **Step 2:** `report.js`
   - `T` に文言を足す: `openGithub: "GitHub のページを開く"`、`openRotool: "RO 公式ツールを開く"`、`openFailed: "開けませんでした"`。文章の 3 行は定数 `ABOUT_LINES` にする。
-  - `settings` に `openFailed: false` を足す。`toggleSettings` で `error` と同じ所で false に戻す。
-  - `async function openAbout(target)`: `openFailed` を false にして描き直す → `api("/api/app/open-about", { method: "POST", body: { target } })` → 例外、`!r.ok`、`r.body.ok !== true` のどれかなら true にして描き直す。待つ間にパネルが閉じられていたら何もしない。
+  - `settings` に `openFailed: false` と `openSeq: 0` を足す。`toggleSettings` で `error` と同じ所で `openFailed` を false に戻し、`openSeq` を 1 増やす。
+  - `async function openAbout(target)`: `openSeq` を 1 増やして控え、`openFailed` を false にして描き直す → `api("/api/app/open-about", { method: "POST", body: { target } })` → 例外、`!r.ok`、`r.body.ok !== true` のどれかなら true にして描き直す。応答のときに `openSeq` が控えた番号と違えば何もしない（閉じた、開き直した、別のボタンを押した、のどれでも古い結果を出さない）。
   - `renderSettings`: 警告と `settings.error` の後、一番最後に `<section class="about">` を足す。中身は `ABOUT_LINES`（`muted`）、ボタン 2 つの行（`srow urow`、`btn`）、`openFailed` のときだけ `state err` の `● 開けませんでした`。`info.available` が false のときは出さない。
 - [ ] **Step 3:** `report.css`: `#settings .about` に上の区切り線（`1px solid var(--line)`）と余白を付ける。文字は `.snote` と同じ 13px。
 - [ ] **Step 4: ブラウザで確かめる**（`playwright-cli` スキル）
@@ -118,10 +118,17 @@ def test_open_about_without_opener(self):
 | 起動 | 確かめること |
 | --- | --- |
 | `serve_fixture.py --mode tray` | 文言と並びが設計書どおり。2 つのボタンで、サーバーの出力にそれぞれの URL が出る。エラーは出ない。パネルを閉じると何も残らない |
-| 同じ、幅 480px | ボタンが折り返し、横にはみ出さない |
+| 同じ、幅 400px | ボタンが折り返し、横にはみ出さない |
 | `--mode tray --fail-open --update downloading` | 「開けませんでした」が 5 秒後も残る。パネルを閉じて開き直すと消える |
 | `--mode tray` で開いてからサーバーを止め、ボタンを押す | 「開けませんでした」が出る |
 | `--mode` なし | 今と同じく版だけ |
 
 - [ ] **Step 5:** `docs/windows-manual-checks.md` の最後に節「設定パネルのリンク」を足す: インストーラ版と zip 版の両方で、2 つのボタンが普段のブラウザで正しいページを開く。窓の中のページは移らない。
 - [ ] **Step 6:** `python3 -m unittest discover -s tests` → すべて PASS。commit `設定パネルの一番下に、アプリの情報とリンクを出す`
+
+## レビューの記録
+
+2026-12-19、別の Claude のエージェントが、設計書とコードに照らしてレビューした（1 回）。D 1 件、S 1 件、H 0 件。どちらも採用して反映した。
+
+- D1 幅 480px ではボタンが 1 行に収まり、折り返しを確かめられない → 400px にした。
+- S1 古い応答が後の表示を上書きしうる → 通し番号 `openSeq` で防ぐ。

@@ -1,0 +1,37 @@
+/* Colors follow the app (rotracker/report_assets/report.css) and its icon (navy, green). */
+:root {
+  color-scheme: light dark;
+  --fg: #1f2328; --muted: #59636e; --bg: #ffffff; --line: #d0d7de; --link: #0969da;
+  --button: #163a7a; --button-fg: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fg: #e6edf3; --muted: #9198a1; --bg: #0d1117; --line: #30363d; --link: #4493f8;
+    --button: #4fe0a6; --button-fg: #0d1117;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 960px; padding: 24px 20px 40px; font: 17px/1.8 system-ui, "Segoe UI", "Yu Gothic UI", sans-serif; color: var(--fg); background: var(--bg); }
+a { color: var(--link); }
+code { overflow-wrap: anywhere; }
+.brand { display: flex; align-items: center; gap: 10px; margin: 0 0 40px; font-weight: 600; }
+h1 { margin: 0 0 16px; font-size: clamp(28px, 5.5vw, 44px); line-height: 1.35; word-break: keep-all; overflow-wrap: anywhere; }
+h2 { margin: 0 0 12px; font-size: 25px; line-height: 1.45; }
+h3 { margin: 24px 0 4px; font-size: 18px; line-height: 1.6; }
+.lead, section { max-width: 720px; }
+.lead { margin: 0 0 24px; font-size: 19px; }
+.button { display: inline-block; padding: 11px 28px; border-radius: 8px; background: var(--button); color: var(--button-fg); font-weight: 600; text-decoration: none; }
+.button:hover { text-decoration: underline; }
+:focus-visible { outline: 3px solid var(--link); outline-offset: 3px; }
+.note, figcaption, footer { color: var(--muted); font-size: 15px; }
+figure { margin: 36px 0 0; }
+figure img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+figcaption { margin-top: 8px; }
+section { margin-top: 56px; }
+section p { margin: 0 0 12px; }
+dt { font-weight: 600; }
+dd { margin: 0 0 16px; }
+ol { padding-left: 1.5em; }
+li { margin-bottom: 8px; }
+footer { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--line); }
+footer p { margin: 0 0 8px; }

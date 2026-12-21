@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ラグナロクオンライン 露店の相場推移をグラフで見るツール｜RO Market Tracker</title>
+<meta name="description" content="ラグナロクオンライン（日本版 RO）の露店の取引履歴を自動で貯めて、アイテムの相場の推移をグラフで見られる無料の Windows アプリです。精錬値・エンチャント・カードでの絞り込みもできます。">
+<link rel="canonical" href="https://rurute.github.io/ro-market-tracker/">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="ja_JP">
+<meta property="og:site_name" content="RO Market Tracker">
+<meta property="og:title" content="ラグナロクオンライン 露店の相場推移をグラフで見るツール">
+<meta property="og:description" content="露店の取引履歴を自動で貯めて、相場の推移をグラフで見られる無料の Windows アプリです（非公式）。">
+<meta property="og:url" content="https://rurute.github.io/ro-market-tracker/">
+<meta property="og:image" content="https://rurute.github.io/ro-market-tracker/dashboard.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="900">
+<meta property="og:image:alt" content="RO Market Tracker の相場グラフの画面">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" sizes="192x192" href="icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <p class="brand"><img src="icon.png" width="32" height="32" alt="">RO Market Tracker</p>
+  <h1>ラグナロクオンラインの<wbr>露店の相場推移を、<wbr>グラフで見る</h1>
+  <p class="lead">露店の取引履歴を自動で貯めて、アイテムの価格の動きをグラフにする Windows アプリです。売り時・買い時の判断に使えます。</p>
+  <p><a class="button" href="https://github.com/rurute/ro-market-tracker/releases/latest">無料でダウンロード</a></p>
+  <p class="note">日本版 RO 用・Windows 用。個人が作った非公式のツールです。</p>
+</header>
+
+<main>
+  <figure>
+    <a href="dashboard.png"><img src="dashboard.png" width="1280" height="900" alt="装備の相場グラフ。個々の取引の点、3 日線と 7 日線、普段の価格帯、日ごとの取引件数が表示されている"></a>
+    <figcaption>アイテムの詳細の画面（テスト用の作り物のデータです）</figcaption>
+  </figure>
+
+  <section>
+    <h2>古い取引履歴も、手元に残る</h2>
+    <p><a href="https://rotool.gungho.jp/item/">RO 公式ツール</a>で見られる取引履歴は、アイテムごとに直近の 1000 件だけです。取引の多いアイテムでは 10〜14 日分ほどで、それより古い取引は見られなくなります。</p>
+    <p>RO Market Tracker は、追跡するアイテムの取引履歴を 3〜6 時間ごとに取得して、自分の PC に貯めます。使い続けるほど、長い期間の相場を見られます。</p>
+  </section>
+
+  <section>
+    <h2>できること</h2>
+    <dl>
+      <dt>相場の流れを見る</dt>
+      <dd>3 日・7 日・28 日の移動中央値の線で、値上がり・値下がりの傾向がわかります。</dd>
+      <dt>今の価格が高いか安いかを見る</dt>
+      <dd>直近 7 日の「普段の価格帯」と比べて、今の価格がどの位置にあるかを表示します。</dd>
+      <dt>装備を条件で絞り込む</dt>
+      <dd>精錬値・エンチャント・超越段階・カードの有無で絞り込めます。カード付きの装備は、カードの価格を除いた価格で比べます。</dd>
+      <dt>閉じている間も貯める</dt>
+      <dd>トレイに常駐するか、Windows のタスクスケジューラで、画面を閉じていても取得を続けられます。</dd>
+    </dl>
+  </section>
+
+  <section>
+    <h2>使い始めるまで</h2>
+    <ol>
+      <li><a href="https://github.com/rurute/ro-market-tracker/releases/latest">最新版のページ</a>から <code>ROMarketTracker-setup-<var>版</var>.exe</code> をダウンロードして開きます。</li>
+      <li>「Windows によって PC が保護されました」と出たら、「詳細情報」を押し、「実行」を押します。</li>
+      <li>検索欄にアイテム名を入れて Enter を押し、候補の「＋追加」を押します。取引履歴を取得して、グラフを表示します。</li>
+    </ol>
+    <p>更新やアンインストールなどの詳しい使い方は、<a href="https://github.com/rurute/ro-market-tracker#readme">GitHub の説明</a>にあります。</p>
+  </section>
+
+  <section>
+    <h2>よくある質問</h2>
+    <h3>無料ですか？</h3>
+    <p>無料です。ソースコードも MIT ライセンスで<a href="https://github.com/rurute/ro-market-tracker">GitHub に公開</a>しています。</p>
+    <h3>「Windows によって PC が保護されました」と出るのはなぜですか？</h3>
+    <p>有料の証明書での署名をしていないため、Windows が念のため出す表示です。</p>
+    <h3>入れる前の相場も見られますか？</h3>
+    <p>アイテムを追加した時点で、公式ツールにある直近の取引（最大 1000 件）を取得します。それより前の取引は見られません。</p>
+    <h3>ゲームのクライアントに触りますか？</h3>
+    <p>触りません。公式ツールの Web サイトで公開されている取引履歴だけを使います。</p>
+    <h3>公式ツールに負担をかけませんか？</h3>
+    <p>取得は 1 つずつ、間を空けて行います。同じアイテムの取引履歴を続けて取りに行くこともありません。</p>
+    <h3>データはどこに保存されますか？</h3>
+    <p>自分の PC の中だけに保存されます。取得したデータやグラフは、個人での利用にとどめてください。</p>
+  </section>
+</main>
+
+<footer>
+  <p>RO Market Tracker は個人が作った非公式のツールで、ガンホー・オンライン・エンターテイメント株式会社とは関係ありません。「ラグナロクオンライン」の名称と公式ツールのデータの権利は運営会社にあります。</p>
+  <p>不具合の修正や、質問・要望への対応はお約束できません。</p>
+</footer>
+</body>
+</html>

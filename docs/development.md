@@ -30,6 +30,10 @@ Python 3.12 と Inno Setup 6 のある Windows なら、手元でも同じスク
 
 更新の確かめには、環境変数 `ROTRACKER_UPDATE_URL` で版の確認の先を差し替えられる（既定は `https://api.github.com/repos/rurute/ro-market-tracker/releases/latest`。差し替えたときだけ `http://` も許す）。ローカルの偽の Release で確かめる手順は `docs/windows-manual-checks.md` の「インストーラと更新（#5）」。
 
+## 紹介ページ
+
+検索から来た人向けの紹介ページ（https://rurute.github.io/ro-market-tracker/ ）は `site/` にある。ビルドは無い素の HTML で、`main` に入ると `.github/workflows/pages.yml` が GitHub Pages に公開する（リポジトリの Settings → Pages の Source は「GitHub Actions」）。`site/dashboard.png` は README と共用。アプリの使い方や仕様を変えたら、このページの説明も合わせる。
+
 ## 開発（WSL）
 
 WSL での開発用の使い方（`python3 -m rotracker`）。ふだん使うのは Windows アプリ（.exe）で、定期取得の登録も起動もアプリが自分で行う。

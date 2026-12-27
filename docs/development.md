@@ -42,6 +42,7 @@ WSL での開発用の使い方（`python3 -m rotracker`）。ふだん使うの
 
 - WSL の Ubuntu と、システムの `python3`（3.12）
 - PyYAML（`sudo apt install python3-yaml`。入っていれば不要）
+- テストには、ほかに Pillow（`sudo apt install python3-pil`）と Node.js（`node --test` を使う）。CI は `requirements-dev.txt` の固定した版で動かす（pip があれば、venv で `pip install -r requirements-dev.txt` としてもよい）
 - Chart.js は同梱（`rotracker/report_assets/chart.umd.min.js`、4.6.3）。グラフの表示にインターネット接続は要らない
 
 ### 起動と使い方

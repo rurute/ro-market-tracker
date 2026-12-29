@@ -34,6 +34,23 @@ Python 3.12 と Inno Setup 6 のある Windows なら、手元でも同じスク
 
 検索から来た人向けの紹介ページ（https://rurute.github.io/ro-market-tracker/ ）は `site/` にある。ビルドは無い素の HTML で、`main` に入ると `.github/workflows/pages.yml` が GitHub Pages に公開する（リポジトリの Settings → Pages の Source は「GitHub Actions」）。`site/dashboard.png` は README と共用。アプリの使い方や仕様を変えたら、このページの説明も合わせる。
 
+文章は、文節の切れ目でだけ改行する（CSS の `word-break: keep-all`）。文章を足したり変えたりしたら、次の印も入れる。忘れると、行が早く折り返したり、文節の途中で切れたりする。
+
+- 文節の切れ目と「・」の後に `<wbr>`。「、」「。」と、残した空白の後には要らない
+- 行の頭に来てほしくない空白は `&nbsp;`（`PC&nbsp;に`、`1000&nbsp;件`）
+- 1 行に入らない長いファイル名は、ハイフンの後に `<wbr>`
+- 閉じ括弧や「〜」の後で切りたくない語は `<span class="phrase">` で囲む（`<span class="phrase">「実行」を</span>`）
+
+ページに載せるアプリの画面（`site/*-light.webp` と `*-dark.webp`）は、アプリの見た目を変えたら撮り直す。`python3 tests/browser/serve_fixture.py --port 8799 --many --mode tray` の作り物のデータだけを使い、手元の DB は写さない。ライトとダークの両方を、2 倍の解像度で撮って切り抜き、WebP（品質 86）にする。
+
+| 画像 | 撮る画面 | 画面の大きさ | 切り抜く範囲（2 倍の画像での左, 上, 右, 下） |
+|---|---|---|---|
+| `hero` | 装備（レイディアントアビスグリーブ）の詳細 | 1000×820 | 48, 48, 1922, 1630 |
+| `trend` | 同じ詳細 | 560×900 | 36, 960, 1052, 1672 |
+| `filter` | 同じ詳細 | 560×900 | 16, 250, 1040, 478 |
+| `price` | タイルの一覧 | 700×900 | 30, 272, 1342, 1192 |
+| `keep` | 歯車の設定 | 700×560 | 40, 196, 1300, 520 |
+
 ## 開発（WSL）
 
 WSL での開発用の使い方（`python3 -m rotracker`）。ふだん使うのは Windows アプリ（.exe）で、定期取得の登録も起動もアプリが自分で行う。

@@ -34,6 +34,12 @@ Python 3.12 と Inno Setup 6 のある Windows なら、手元でも同じスク
 
 検索から来た人向けの紹介ページ（https://rurute.github.io/ro-market-tracker/ ）は `site/` にある。ビルドは無い素の HTML で、`main` に入ると `.github/workflows/pages.yml` が GitHub Pages に公開する（リポジトリの Settings → Pages の Source は「GitHub Actions」）。`site/dashboard.png` は README と共用。アプリの使い方や仕様を変えたら、このページの説明も合わせる。
 
+文章は、文節の切れ目でだけ改行する（CSS の `word-break: keep-all`）。文章を足したり変えたりしたら、次の印も入れる。忘れると、行が早く折り返したり、文節の途中で切れたりする。
+
+- 文節の切れ目と「・」の後に `<wbr>`。「、」「。」と、残した空白の後には要らない
+- 行の頭に来てほしくない空白は `&nbsp;`（`PC&nbsp;に`、`1000&nbsp;件`）
+- 閉じ括弧や「〜」の後で切りたくない語は `<span class="phrase">` で囲む（`<span class="phrase">「実行」を</span>`）
+
 ## 開発（WSL）
 
 WSL での開発用の使い方（`python3 -m rotracker`）。ふだん使うのは Windows アプリ（.exe）で、定期取得の登録も起動もアプリが自分で行う。

@@ -1,5 +1,5 @@
 # Pinned for the tests (Python 3.12). Used by .github/workflows/ci.yml and build-windows.yml.
 # Not shipped with the app. Keep Pillow and tzdata at the same versions as requirements-windows.txt.
-PyYAML==6.0.3                              # config.yaml import
+PyYAML==6.0.5                              # config.yaml import
 Pillow==13.0.0                             # tests/test_make_icon.py
 tzdata==2026.6; sys_platform == "win32"    # zoneinfo has no system time zone data on Windows
